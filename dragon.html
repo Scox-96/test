@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three-Headed Dragon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Alegreya+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a fireside legend — dramatic, warm, a little menacing.
+   IDEA: a moonlit diorama; the beast lives on a crag and breathes in turns.
+   PICTURE: full-screen canvas — the dragon, its three necks weaving, wings beating, fire cycling.
+   COLOUR and TYPE: midnight indigo sky, crimson hide, gold belly, ember orange; Cinzel + Alegreya Sans.
+   LAYOUT: scene fills the screen; a small title and one button sit top-left. */
+:root{color-scheme:dark;--bg:#0a0b1e;--ink:#f3e6cf;--ember:#ff8a2a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
+body{font:16px/1.5 "Alegreya Sans",system-ui,sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:pointer;touch-action:manipulation}
+header{position:fixed;top:0;left:0;padding:clamp(16px,3vw,36px) max(4vw,16px);pointer-events:none;max-width:560px}
+h1{font:800 clamp(28px,4.4vw,48px)/1.05 Cinzel,Georgia,serif;margin:0 0 6px;text-wrap:balance;text-shadow:0 2px 18px #000}
+p{margin:0 0 14px;opacity:.85;text-shadow:0 1px 8px #000}
+button{pointer-events:auto;font:600 16px Cinzel,Georgia,serif;letter-spacing:.02em;min-height:44px;padding:10px 20px;border-radius:999px;border:1px solid #ffb35c88;background:linear-gradient(#c2361a,#7a140f);color:#fff3dc;cursor:pointer;box-shadow:0 4px 24px #ff5a1a55}
+button:hover{filter:brightness(1.15)}
+button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Animated three-headed dragon breathing fire on a moonlit crag" role="img"></canvas>
+<header>
+  <h1>The Three-Headed Dragon</h1>
+  <p>Its heads take turns breathing fire. Tap the scene, or the button, to make all three roar at once.</p>
+  <button id="roar" type="button">Breathe fire</button>
+</header>
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, S = 1, OX = 0, OY = 0, dpr = 1;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  S = W < 600 ? Math.min(W / 860, H / 600) : Math.min(W / 1000, H / 680);
+  OX = (W - 1000 * S) / 2 + (W > 700 ? 40 * S : 0);
+  OY = (H - 680 * S) / 2 + (W < 600 ? H * 0.1 : 0);
+}
+const sizer = new ResizeObserver(resize); sizer.observe(cv); resize();
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let seed = 11;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const stars = Array.from({length: 180}, () => ({x: rnd(), y: rnd() * 0.75, r: rnd() * 1.3 + 0.3, p: rnd() * 6}));
+const far = Array.from({length: 22}, (_, i) => 0.62 - rnd() * 0.16 - Math.sin(i * 0.7) * 0.03);
+const near = Array.from({length: 14}, () => 0.74 - rnd() * 0.14);
+
+const C = {hide: '#7a1424', dark: '#470a15', belly: '#d9a441', spike: '#24060d', hi: '#c8483f', horn: '#d6c59c', tooth: '#f4ead2'};
+const rot = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+const qb = (a, c, b, t) => { const u = 1 - t; return [u*u*a[0] + 2*u*t*c[0] + t*t*b[0], u*u*a[1] + 2*u*t*c[1] + t*t*b[1]]; };
+const cb = (a, c1, c2, b, t) => { const u = 1 - t; return [u*u*u*a[0] + 3*u*u*t*c1[0] + 3*u*t*t*c2[0] + t*t*t*b[0], u*u*u*a[1] + 3*u*u*t*c1[1] + 3*u*t*t*c2[1] + t*t*t*b[1]]; };
+
+// A tapered tube along points, with belly stripe and dorsal spikes
+function tube(pts, w0, w1, spikes, hide) {
+  const n = pts.length, up = [], dn = [], mid = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+    let dx = b[0] - a[0], dy = b[1] - a[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    const w = (w0 + (w1 - w0) * i / (n - 1)) / 2, p = pts[i];
+    up.push([p[0] + dy * w, p[1] - dx * w, dx, dy, w]);
+    dn.push([p[0] - dy * w, p[1] + dx * w]);
+    mid.push([p[0] - dy * w * 0.25, p[1] + dx * w * 0.25]);
+  }
+  if (spikes) {
+    ctx.fillStyle = C.spike;
+    for (let i = 2; i < n - 2; i += 2) {
+      const [x, y, dx, dy, w] = up[i], L = spikes * (0.5 + w / 40);
+      ctx.beginPath(); ctx.moveTo(x - dx * 6, y - dy * 6);
+      ctx.lineTo(x + dy * L - dx * L * 0.6, y - dx * L - dy * L * 0.6);
+      ctx.lineTo(x + dx * 6, y + dy * 6); ctx.fill();
+    }
+  }
+  ctx.beginPath(); ctx.moveTo(up[0][0], up[0][1]);
+  for (const p of up) ctx.lineTo(p[0], p[1]);
+  for (let i = n - 1; i >= 0; i--) ctx.lineTo(dn[i][0], dn[i][1]);
+  ctx.closePath(); ctx.fillStyle = hide || C.hide; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(mid[0][0], mid[0][1]);
+  for (const p of mid) ctx.lineTo(p[0], p[1]);
+  for (let i = n - 1; i >= 0; i--) ctx.lineTo(dn[i][0], dn[i][1]);
+  ctx.closePath(); ctx.fillStyle = C.belly; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#8a5a1e'; ctx.lineWidth = 1.2;
+  for (let i = 1; i < n - 1; i += 2) { ctx.beginPath(); ctx.moveTo(mid[i][0], mid[i][1]); ctx.lineTo(dn[i][0], dn[i][1]); ctx.stroke(); }
+  ctx.strokeStyle = C.hi; ctx.lineWidth = 2; ctx.globalAlpha = 0.6;
+  ctx.beginPath(); up.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); ctx.globalAlpha = 1;
+  return {up, dn};
+}
+
+function wing(sx, sy, f, back) {
+  const a = -1.95 + f * 0.5;
+  const wr = [sx + Math.cos(a) * 150, sy + Math.sin(a) * 150];
+  const tips = [[-2.15, 200], [-2.55, 205], [-2.95, 185], [-3.35, 150]].map(([ang, len]) => {
+    const g = ang + f * 0.35 * (1 + (ang + 2) * 0.3);
+    return [wr[0] + Math.cos(g) * len, wr[1] + Math.sin(g) * len];
+  });
+  const R = [sx - 115, sy + 50];
+  const g = ctx.createLinearGradient(wr[0], wr[1], R[0], R[1]);
+  g.addColorStop(0, back ? 'rgba(70,10,22,.95)' : 'rgba(140,26,38,.93)');
+  g.addColorStop(1, back ? 'rgba(35,4,12,.95)' : 'rgba(70,10,22,.93)');
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(wr[0], wr[1]); ctx.lineTo(tips[0][0], tips[0][1]);
+  const pts = [...tips, R];
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i - 1], q = pts[i], m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    ctx.quadraticCurveTo(m[0] + (wr[0] - m[0]) * 0.22, m[1] + (wr[1] - m[1]) * 0.22, q[0], q[1]);
+  }
+  ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = back ? '#2a0610' : '#3a0912'; ctx.lineCap = 'round';
+  ctx.lineWidth = 11; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(wr[0], wr[1]); ctx.stroke();
+  ctx.lineWidth = 4;
+  for (const t of tips) { ctx.beginPath(); ctx.moveTo(wr[0], wr[1]); ctx.lineTo(t[0], t[1]); ctx.stroke(); }
+  ctx.fillStyle = C.horn; ctx.beginPath(); ctx.moveTo(wr[0] - 5, wr[1]); ctx.lineTo(wr[0] + 4, wr[1] - 18); ctx.lineTo(wr[0] + 6, wr[1] + 2); ctx.fill();
+}
+
+function leg(hx, hy, fx, fy, r) {
+  ctx.fillStyle = C.dark;
+  ctx.beginPath(); ctx.ellipse(hx, hy, r * 0.8, r * 1.2, 0.25, 0, 7); ctx.fill();
+  ctx.strokeStyle = C.dark; ctx.lineWidth = r * 0.55; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(hx + 4, hy + r * 0.6); ctx.lineTo(fx, fy - 8); ctx.stroke();
+  ctx.fillStyle = C.dark; ctx.beginPath(); ctx.ellipse(fx + 8, fy - 4, r * 0.75, 8, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = C.horn;
+  for (let k = 0; k < 3; k++) { const x = fx + 14 + k * 8; ctx.beginPath(); ctx.moveTo(x, fy - 6); ctx.lineTo(x + 10, fy + 1); ctx.lineTo(x, fy + 1); ctx.fill(); }
+}
+
+function head(x, y, ang, jaw, sc, heat) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(sc, sc);
+  ctx.fillStyle = C.horn;
+  ctx.beginPath(); ctx.moveTo(-6, -14); ctx.quadraticCurveTo(-30, -32, -56, -30); ctx.quadraticCurveTo(-32, -22, -14, -4); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(2, -18); ctx.quadraticCurveTo(-12, -42, -36, -50); ctx.quadraticCurveTo(-16, -32, -6, -12); ctx.fill();
+  ctx.fillStyle = C.spike;
+  for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.moveTo(-20, -2 + k * 6); ctx.lineTo(-40 - k * 4, 4 + k * 8); ctx.lineTo(-18, 6 + k * 6); ctx.fill(); }
+  const ja = jaw * 0.6, tip = rot(58, 8, ja);
+  ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(62, -2); ctx.lineTo(tip[0] - 8, tip[1] + 4); ctx.closePath();
+  ctx.fillStyle = heat > 0.05 ? `rgb(${120 + heat * 135},${30 + heat * 120},20)` : '#3a0508'; ctx.fill();
+  ctx.save(); ctx.translate(-8, 4); ctx.rotate(ja);
+  ctx.fillStyle = C.tooth;
+  for (let tx = 16; tx < 56; tx += 9) { ctx.beginPath(); ctx.moveTo(tx, -1); ctx.lineTo(tx + 3, -8); ctx.lineTo(tx + 6, -1); ctx.fill(); }
+  ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(62, 0); ctx.quadraticCurveTo(66, 7, 57, 9); ctx.lineTo(4, 15); ctx.quadraticCurveTo(-8, 9, 0, -3);
+  ctx.fillStyle = C.hide; ctx.fill();
+  ctx.fillStyle = C.belly; ctx.beginPath(); ctx.moveTo(6, 10); ctx.lineTo(55, 7); ctx.lineTo(4, 15); ctx.fill();
+  ctx.restore();
+  ctx.save(); ctx.translate(-8, 0); ctx.rotate(-jaw * 0.22); ctx.translate(8, 0);
+  ctx.fillStyle = C.tooth;
+  for (let tx = 12; tx < 60; tx += 9) { ctx.beginPath(); ctx.moveTo(tx, 2); ctx.lineTo(tx + 3, 10); ctx.lineTo(tx + 6, 2); ctx.fill(); }
+  const g = ctx.createLinearGradient(0, -24, 0, 6); g.addColorStop(0, C.hi); g.addColorStop(1, C.hide);
+  ctx.beginPath(); ctx.moveTo(-24, -6); ctx.quadraticCurveTo(-20, -25, 6, -23); ctx.quadraticCurveTo(28, -21, 40, -12);
+  ctx.lineTo(64, -6); ctx.quadraticCurveTo(71, -1, 64, 4); ctx.lineTo(-6, 6); ctx.quadraticCurveTo(-24, 8, -24, -6);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.fillStyle = C.spike; ctx.beginPath(); ctx.moveTo(2, -21); ctx.lineTo(28, -17); ctx.lineTo(8, -13); ctx.fill();
+  ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 12 + heat * 14;
+  ctx.fillStyle = heat > 0.5 ? '#fff1a0' : '#ffc830';
+  ctx.beginPath(); ctx.ellipse(16, -12, 5.5, 3.2, -0.15, 0, 7); ctx.fill();
+  ctx.shadowBlur = 0; ctx.fillStyle = '#000'; ctx.fillRect(15.3, -15, 1.4, 6);
+  ctx.fillStyle = C.spike; ctx.beginPath(); ctx.ellipse(58, -3, 3, 1.6, 0.3, 0, 7); ctx.fill();
+  ctx.restore(); ctx.restore();
+  const m = rot(66 * sc, 2 * sc, ang);
+  return [x + m[0], y + m[1]];
+}
+
+// Necks: base, rest-head position, bend control, facing, phase
+const NECKS = [
+  {b: [505, 392], h: [690, 165], c: [560, 230], face: -0.4, ph: 0},
+  {b: [528, 405], h: [800, 300], c: [690, 300], face: 0.05, ph: 2.1},
+  {b: [512, 425], h: [715, 470], c: [600, 500], face: 0.35, ph: 4.2}
+];
+const roarAt = [-9, -9, -9];
+let T = 0, last = performance.now(), nextAuto = 1.2, autoI = 0;
+const fire = [], embers = [];
+const env = i => { const a = T - roarAt[i]; return a < 0 || a > 2 ? 0 : a < 0.3 ? a / 0.3 : a > 1.6 ? (2 - a) / 0.4 : 1; };
+function roarAll() { for (let i = 0; i < 3; i++) roarAt[i] = T + i * 0.08; nextAuto = T + 3.2; }
+cv.addEventListener('click', roarAll);
+document.getElementById('roar').addEventListener('click', roarAll);
+
+function backdrop() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#05061a'); sky.addColorStop(0.55, '#1a1440'); sky.addColorStop(1, '#3b1a35');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  for (const s of stars) {
+    ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(T * 0.8 + s.p));
+    ctx.fillStyle = '#fff6e0'; ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const mx = W * (W < 600 ? 0.8 : 0.14), my = H * (W < 600 ? 0.3 : 0.47), mr = Math.min(W, H) * 0.075;
+  const glow = ctx.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 5);
+  glow.addColorStop(0, 'rgba(255,230,190,.28)'); glow.addColorStop(1, 'rgba(255,230,190,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#f6ead0'; ctx.beginPath(); ctx.arc(mx, my, mr, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(180,160,140,.25)';
+  [[-.3, -.2, .22], [.25, .15, .3], [.1, -.4, .14]].forEach(([dx, dy, r]) => { ctx.beginPath(); ctx.arc(mx + dx * mr, my + dy * mr, r * mr, 0, 7); ctx.fill(); });
+  const ridge = (arr, col) => {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, H);
+    arr.forEach((v, i) => ctx.lineTo(i / (arr.length - 1) * W, v * H)); ctx.lineTo(W, H); ctx.fill();
+  };
+  ridge(far, '#24183f'); ridge(near, '#170f2a');
+}
+
+function dragon() {
+  const t = T;
+  const flap = Math.sin(t * 2.3), breath = 1 + Math.sin(t * 1.6) * 0.025;
+  const bob = Math.sin(t * 2.3 + 0.6) * 4;
+  // crag
+  const bottom = (H - OY) / S + 20, left = -OX / S - 20, right = (W - OX) / S + 20;
+  const rock = ctx.createLinearGradient(0, 540, 0, bottom);
+  rock.addColorStop(0, '#2c2238'); rock.addColorStop(1, '#0b0814');
+  ctx.fillStyle = rock; ctx.beginPath(); ctx.moveTo(left, bottom); ctx.lineTo(left, 640);
+  ctx.lineTo(150, 610); ctx.lineTo(230, 560); ctx.lineTo(300, 548); ctx.lineTo(420, 552); ctx.lineTo(560, 546);
+  ctx.lineTo(640, 566); ctx.lineTo(720, 620); ctx.lineTo(right, 660); ctx.lineTo(right, bottom); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,220,190,.18)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(150, 610); ctx.lineTo(230, 560); ctx.lineTo(300, 548); ctx.lineTo(420, 552); ctx.stroke();
+
+  ctx.save(); ctx.translate(0, bob * 0.3);
+  wing(495, 372 + bob, flap, true);
+  // tail
+  const w1 = Math.sin(t * 1.3) * 30, w2 = Math.sin(t * 1.3 - 1.2) * 40;
+  const tail = Array.from({length: 32}, (_, i) => cb([330, 455], [240, 530], [130, 560 + w1], [50, 470 + w2], i / 31));
+  const tt = tube(tail, 64, 6, 10);
+  const e = tail[31], p = tail[29], ta = Math.atan2(e[1] - p[1], e[0] - p[0]);
+  ctx.save(); ctx.translate(e[0], e[1]); ctx.rotate(ta); ctx.fillStyle = C.spike;
+  ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(10, -16); ctx.lineTo(30, 0); ctx.lineTo(10, 16); ctx.fill(); ctx.restore();
+  leg(380, 485, 345, 548, 34);
+  // body
+  ctx.save(); ctx.translate(440, 445); ctx.rotate(-0.12); ctx.scale(1, breath);
+  ctx.fillStyle = C.spike;
+  for (let a = Math.PI + 0.45; a < Math.PI * 2 - 0.35; a += 0.24) {
+    const x = Math.cos(a) * 135, y = Math.sin(a) * 74;
+    ctx.beginPath(); ctx.moveTo(x - 10, y + 4); ctx.lineTo(x - 8, y - 24); ctx.lineTo(x + 10, y + 4); ctx.fill();
+  }
+  const bg = ctx.createRadialGradient(-20, -40, 10, 0, 0, 150);
+  bg.addColorStop(0, C.hi); bg.addColorStop(1, C.hide);
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(0, 0, 138, 74, 0, 0, 7); ctx.fill();
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = C.belly; ctx.beginPath(); ctx.ellipse(10, 58, 125, 42, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#8a5a1e'; ctx.lineWidth = 1.5;
+  for (let x = -100; x < 120; x += 18) { ctx.beginPath(); ctx.moveTo(x, 20); ctx.quadraticCurveTo(x + 6, 50, x, 80); ctx.stroke(); }
+  ctx.restore(); ctx.restore();
+  wing(470, 380 + bob, Math.sin(t * 2.3 + 0.15), false);
+  leg(500, 485, 525, 548, 30);
+
+  // necks and heads, back to front
+  const mouths = [];
+  for (const i of [0, 2, 1]) {
+    const n = NECKS[i], r = env(i), ph = n.ph;
+    const hx = n.h[0] + Math.sin(t * 0.9 + ph) * 22 - r * 18, hy = n.h[1] + Math.sin(t * 1.3 + ph) * 18 + bob * 0.5;
+    const pts = [];
+    for (let k = 0; k <= 26; k++) {
+      const s = k / 26, q = qb(n.b, n.c, [hx, hy], s), q2 = qb(n.b, n.c, [hx, hy], Math.min(1, s + 0.02));
+      let dx = q2[0] - q[0], dy = q2[1] - q[1]; const l = Math.hypot(dx, dy) || 1;
+      const off = Math.sin(Math.PI * s) * Math.sin(s * 7 - t * 2.4 + ph) * 12;
+      pts.push([q[0] + dy / l * off, q[1] - dx / l * off]);
+    }
+    tube(pts, 46, 26, 7);
+    const a = pts[26], b = pts[23];
+    const ang = Math.atan2(a[1] - b[1], a[0] - b[0]) * 0.45 + n.face * 0.55 + Math.sin(t * 1.7 + ph) * 0.08 - r * 0.12;
+    mouths[i] = [head(a[0], a[1], ang, 0.15 + r * 0.55 + Math.max(0, Math.sin(t * 0.7 + ph)) * 0.1, 1.15, r), ang, r];
+  }
+  ctx.restore();
+  return mouths.map(([[x, y], a, r]) => [x, y + bob * 0.3, a, r]);
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  T += dt * (reduce ? 0.25 : 1);
+  const k = dt * 60;
+  if (!reduce && T > nextAuto) { roarAt[autoI] = T; autoI = (autoI + 1) % 3; nextAuto = T + 2.7; }
+
+  backdrop();
+  ctx.setTransform(dpr * S, 0, 0, dpr * S, dpr * OX, dpr * OY);
+  const mouths = dragon();
+
+  for (const [x, y, a, r] of mouths) {
+    if (r > 0.6) for (let j = 0; j < 5 * k; j++) {
+      const sp = 7 + Math.random() * 4, da = (Math.random() - 0.5) * 0.35;
+      fire.push({x, y, vx: Math.cos(a + da) * sp, vy: Math.sin(a + da) * sp, life: 1, dec: 0.018 + Math.random() * 0.012, r: 5 + Math.random() * 6});
+    }
+    if (r > 0) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, 220);
+      g.addColorStop(0, `rgba(255,140,40,${0.35 * r})`); g.addColorStop(1, 'rgba(255,140,40,0)');
+      ctx.fillStyle = g; ctx.fillRect(x - 220, y - 220, 440, 440);
+    }
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = fire.length - 1; i >= 0; i--) {
+    const p = fire[i];
+    p.x += p.vx * k; p.y += p.vy * k; p.vx *= 1 - 0.02 * k; p.vy = p.vy * (1 - 0.02 * k) - 0.06 * k; p.life -= p.dec * k;
+    if (p.life <= 0) { fire.splice(i, 1); continue; }
+    const f = p.life, col = f > 0.75 ? '255,245,200' : f > 0.45 ? '255,160,50' : '220,50,20';
+    ctx.fillStyle = `rgba(${col},${Math.min(1, f * 0.9)})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (2.2 - f * 1.4), 0, 7); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!reduce && Math.random() < 0.3 * k) embers.push({x: Math.random() * W, y: H + 5, v: 0.4 + Math.random() * 0.8, p: Math.random() * 6, l: 1});
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = embers.length - 1; i >= 0; i--) {
+    const e = embers[i]; e.y -= e.v * k; e.x += Math.sin(T * 2 + e.p) * 0.4 * k; e.l -= 0.003 * k;
+    if (e.l <= 0) { embers.splice(i, 1); continue; }
+    ctx.fillStyle = `rgba(255,140,50,${e.l * 0.8})`; ctx.beginPath(); ctx.arc(e.x, e.y, 1.6, 0, 7); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  const fog = ctx.createLinearGradient(0, H * 0.8, 0, H);
+  fog.addColorStop(0, 'rgba(60,30,70,0)'); fog.addColorStop(1, 'rgba(60,30,70,.45)');
+  ctx.fillStyle = fog; ctx.fillRect(0, H * 0.8, W, H * 0.2);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
