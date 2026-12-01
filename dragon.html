@@ -8,309 +8,319 @@
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Alegreya+Sans:wght@400;500&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a fireside legend — dramatic, warm, a little menacing.
-   IDEA: a moonlit diorama; the beast lives on a crag and breathes in turns.
-   PICTURE: full-screen canvas — the dragon, its three necks weaving, wings beating, fire cycling.
-   COLOUR and TYPE: midnight indigo sky, crimson hide, gold belly, ember orange; Cinzel + Alegreya Sans.
-   LAYOUT: scene fills the screen; a small title and one button sit top-left. */
-:root{color-scheme:dark;--bg:#0a0b1e;--ink:#f3e6cf;--ember:#ff8a2a}
+   IDEA: a moonlit diorama you can walk around; the beast breathes fire in turns.
+   PICTURE: full-screen 3D scene — three weaving necks, beating wings, fire that lights the scene.
+   COLOUR and TYPE: midnight indigo, crimson hide, gold belly, ember orange; Cinzel + Alegreya Sans.
+   LAYOUT: scene fills the screen; a small title, one button and a hint sit top-left. */
+:root{color-scheme:dark;--bg:#0a0b1e;--ink:#f3e6cf}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
 body{font:16px/1.5 "Alegreya Sans",system-ui,sans-serif}
-#c{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:pointer;touch-action:manipulation}
-header{position:fixed;top:0;left:0;padding:clamp(16px,3vw,36px) max(4vw,16px);pointer-events:none;max-width:560px}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#c:active{cursor:grabbing}
+header{position:fixed;top:0;left:0;padding:clamp(16px,3vw,36px) max(4vw,16px);pointer-events:none;max-width:540px}
 h1{font:800 clamp(28px,4.4vw,48px)/1.05 Cinzel,Georgia,serif;margin:0 0 6px;text-wrap:balance;text-shadow:0 2px 18px #000}
 p{margin:0 0 14px;opacity:.85;text-shadow:0 1px 8px #000}
-button{pointer-events:auto;font:600 16px Cinzel,Georgia,serif;letter-spacing:.02em;min-height:44px;padding:10px 20px;border-radius:999px;border:1px solid #ffb35c88;background:linear-gradient(#c2361a,#7a140f);color:#fff3dc;cursor:pointer;box-shadow:0 4px 24px #ff5a1a55}
+#hint{font-size:14px;opacity:.7;margin:12px 0 0}
+button{pointer-events:auto;font:600 16px Cinzel,Georgia,serif;min-height:44px;padding:10px 20px;border-radius:999px;border:1px solid #ffb35c88;background:linear-gradient(#c2361a,#7a140f);color:#fff3dc;cursor:pointer;box-shadow:0 4px 24px #ff5a1a55}
 button:hover{filter:brightness(1.15)}
 button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
 </style>
 </head>
 <body>
-<canvas id="c" aria-label="Animated three-headed dragon breathing fire on a moonlit crag" role="img"></canvas>
+<canvas id="c" aria-label="3D animated three-headed dragon breathing fire on a moonlit crag" role="img"></canvas>
 <header>
   <h1>The Three-Headed Dragon</h1>
-  <p>Its heads take turns breathing fire. Tap the scene, or the button, to make all three roar at once.</p>
+  <p id="status">Summoning the dragon…</p>
   <button id="roar" type="button">Breathe fire</button>
+  <p id="hint">Drag to walk around it · scroll or pinch to zoom · tap to make it roar</p>
 </header>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 {
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-let W = 0, H = 0, S = 1, OX = 0, OY = 0, dpr = 1;
-function resize() {
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
-  W = cv.clientWidth; H = cv.clientHeight;
-  cv.width = W * dpr; cv.height = H * dpr;
-  S = W < 600 ? Math.min(W / 860, H / 600) : Math.min(W / 1000, H / 680);
-  OX = (W - 1000 * S) / 2 + (W > 700 ? 40 * S : 0);
-  OY = (H - 680 * S) / 2 + (W < 600 ? H * 0.1 : 0);
-}
-const sizer = new ResizeObserver(resize); sizer.observe(cv); resize();
+const status = document.getElementById('status');
+if (!window.THREE || !THREE.OrbitControls) {
+  status.textContent = 'The 3D engine could not load. Check your connection and reload.';
+} else {
+status.textContent = 'Its three heads take turns breathing fire. Tap the dragon, or the button, to make all three roar at once.';
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cv = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0b1e);
+scene.fog = new THREE.FogExp2(0x120d26, 0.03);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+const target = new THREE.Vector3(0.9, 2.6, 0);
+const controls = new THREE.OrbitControls(camera, cv);
+controls.target.copy(target); controls.enableDamping = true; controls.enablePan = false;
+controls.minDistance = 5; controls.maxDistance = 30; controls.maxPolarAngle = 1.52;
+controls.autoRotate = !reduce; controls.autoRotateSpeed = 0.7;
+let idle;
+controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idle); });
+controls.addEventListener('end', () => { clearTimeout(idle); if (!reduce) idle = setTimeout(() => controls.autoRotate = true, 5000); });
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+const far = Math.max(1, 1.25 / camera.aspect);
+if (camera.aspect < 0.8) { target.y = 3.9; controls.target.copy(target); }
+camera.position.copy(target).add(new THREE.Vector3(5.2, 1.6, 9).multiplyScalar(far));
 
-let seed = 11;
-const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const stars = Array.from({length: 180}, () => ({x: rnd(), y: rnd() * 0.75, r: rnd() * 1.3 + 0.3, p: rnd() * 6}));
-const far = Array.from({length: 22}, (_, i) => 0.62 - rnd() * 0.16 - Math.sin(i * 0.7) * 0.03);
-const near = Array.from({length: 14}, () => 0.74 - rnd() * 0.14);
+// ---------- helpers ----------
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({color: c, roughness: 0.62, metalness: 0.08, flatShading: true}, o));
+const M = {
+  hide: mat(0x6a0e1b), dark: mat(0x4a0b16), belly: mat(0xd9a441, {roughness: 0.45}), spike: mat(0x2a0710),
+  horn: mat(0xe2d3ad, {roughness: 0.35}), rock: mat(0x1f1a2c, {roughness: 0.95}),
+  eye: new THREE.MeshStandardMaterial({color: 0xffcc33, emissive: 0xffaa00, emissiveIntensity: 2.2}),
+  mem: mat(0x5c0f1c, {side: THREE.DoubleSide, roughness: 0.85, transparent: true, opacity: 0.96})
+};
+const ball = new THREE.IcosahedronGeometry(1, 1);
+const cone = new THREE.ConeGeometry(1, 1, 6); cone.translate(0, 0.5, 0);
+const UP = V(0, 1, 0);
+const dragon = new THREE.Group(); scene.add(dragon);
+function mesh(g, m, p, parent, s) {
+  const o = new THREE.Mesh(g, m); if (p) o.position.copy(p);
+  if (s) o.scale.set(s[0], s[1], s[2]); (parent || dragon).add(o); return o;
+}
+function limb(a, b, r, m, parent) {
+  const d = b.clone().sub(a), L = d.length();
+  const o = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r, L, 7), m);
+  o.position.copy(a).add(b).multiplyScalar(0.5); o.quaternion.setFromUnitVectors(UP, d.normalize());
+  (parent || dragon).add(o); return o;
+}
+function spikeAt(p, dir, s, parent) {
+  const o = mesh(cone, M.spike, p, parent, [s * 0.3, s, s * 0.3]);
+  o.quaternion.setFromUnitVectors(UP, dir.clone().normalize()); return o;
+}
 
-const C = {hide: '#7a1424', dark: '#470a15', belly: '#d9a441', spike: '#24060d', hi: '#c8483f', horn: '#d6c59c', tooth: '#f4ead2'};
-const rot = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
-const qb = (a, c, b, t) => { const u = 1 - t; return [u*u*a[0] + 2*u*t*c[0] + t*t*b[0], u*u*a[1] + 2*u*t*c[1] + t*t*b[1]]; };
-const cb = (a, c1, c2, b, t) => { const u = 1 - t; return [u*u*u*a[0] + 3*u*u*t*c1[0] + 3*u*t*t*c2[0] + t*t*t*b[0], u*u*u*a[1] + 3*u*u*t*c1[1] + 3*u*t*t*c2[1] + t*t*t*b[1]]; };
-
-// A tapered tube along points, with belly stripe and dorsal spikes
-function tube(pts, w0, w1, spikes, hide) {
-  const n = pts.length, up = [], dn = [], mid = [];
-  for (let i = 0; i < n; i++) {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
-    let dx = b[0] - a[0], dy = b[1] - a[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-    const w = (w0 + (w1 - w0) * i / (n - 1)) / 2, p = pts[i];
-    up.push([p[0] + dy * w, p[1] - dx * w, dx, dy, w]);
-    dn.push([p[0] - dy * w, p[1] + dx * w]);
-    mid.push([p[0] - dy * w * 0.25, p[1] + dx * w * 0.25]);
+// ---------- body ----------
+const body = mesh(ball, M.hide, V(-0.1, 2.1, 0), null, [1.65, 0.95, 1.0]);
+mesh(ball, M.belly, V(0, 1.82, 0), null, [1.5, 0.72, 0.86]);
+mesh(ball, M.hide, V(1.05, 2.45, 0), null, [0.85, 0.8, 0.75]);
+mesh(ball, M.belly, V(1.2, 2.2, 0), null, [0.68, 0.6, 0.6]);
+for (let x = -1.3; x <= 1.0; x += 0.28) {
+  const y = 2.1 + 0.93 * Math.sqrt(Math.max(0, 1 - (x / 1.65) ** 2));
+  spikeAt(V(x, y - 0.05, 0), V(-0.5, 1, 0), 0.5);
+}
+function leg(hx, kx, fx, z, s) {
+  mesh(ball, M.hide, V(hx, 1.7, z), null, [0.5 * s, 0.65 * s, 0.4 * s]);
+  const hip = V(hx, 1.4, z), knee = V(kx, 0.8, z), foot = V(fx, 0.38, z);
+  limb(hip, knee, 0.24 * s, M.dark); limb(knee, foot, 0.17 * s, M.dark);
+  mesh(ball, M.dark, V(fx + 0.15, 0.33, z), null, [0.36, 0.12, 0.24]);
+  for (const dz of [-0.14, 0, 0.14]) {
+    const c = mesh(cone, M.horn, V(fx + 0.4, 0.3, z + dz), null, [0.05, 0.2, 0.05]); c.rotation.z = -Math.PI / 2;
   }
-  if (spikes) {
-    ctx.fillStyle = C.spike;
-    for (let i = 2; i < n - 2; i += 2) {
-      const [x, y, dx, dy, w] = up[i], L = spikes * (0.5 + w / 40);
-      ctx.beginPath(); ctx.moveTo(x - dx * 6, y - dy * 6);
-      ctx.lineTo(x + dy * L - dx * L * 0.6, y - dx * L - dy * L * 0.6);
-      ctx.lineTo(x + dx * 6, y + dy * 6); ctx.fill();
+}
+for (const z of [-0.75, 0.75]) leg(-0.9, -0.5, -0.85, z, 1);
+for (const z of [-0.6, 0.6]) leg(1.0, 1.3, 1.15, z, 0.85);
+
+// ---------- chains (necks, tail) ----------
+function chain(n, rFn, every) {
+  return Array.from({length: n}, (_, i) => {
+    const r = rFn(i / (n - 1));
+    return {r, h: mesh(ball, M.hide), b: mesh(ball, M.belly), sp: every && i % every === 1 && i < n - 2 ? mesh(cone, M.spike) : null};
+  });
+}
+const tA = V(), uA = V(), dA = V();
+function place(segs, pts, sweep) {
+  segs.forEach((g, i) => {
+    const p = pts[i];
+    tA.copy(pts[Math.min(i + 1, pts.length - 1)]).sub(pts[Math.max(i - 1, 0)]).normalize();
+    uA.copy(UP).addScaledVector(tA, -tA.dot(UP)); if (uA.lengthSq() < 1e-4) uA.set(-1, 0, 0); uA.normalize();
+    g.h.position.copy(p); g.h.scale.setScalar(g.r);
+    g.b.position.copy(p).addScaledVector(uA, -g.r * 0.4); g.b.scale.setScalar(g.r * 0.72);
+    if (g.sp) {
+      g.sp.position.copy(p).addScaledVector(uA, g.r * 0.75);
+      dA.copy(uA).addScaledVector(tA, sweep * 0.8).normalize();
+      g.sp.quaternion.setFromUnitVectors(UP, dA); g.sp.scale.set(g.r * 0.3, g.r * 1.1, g.r * 0.3);
+    }
+  });
+}
+const bez = (a, c, b, s) => V(0, 0, 0).addScaledVector(a, (1 - s) ** 2).addScaledVector(c, 2 * s * (1 - s)).addScaledVector(b, s * s);
+const cub = (a, c1, c2, b, s) => V(0, 0, 0).addScaledVector(a, (1 - s) ** 3).addScaledVector(c1, 3 * s * (1 - s) ** 2).addScaledVector(c2, 3 * s * s * (1 - s)).addScaledVector(b, s ** 3);
+
+const tail = chain(32, s => 0.62 * (1 - s) + 0.07, 2);
+const tip = mesh(cone, M.spike, null, null, [0.28, 0.55, 0.08]);
+
+// ---------- heads ----------
+function makeHead() {
+  const g = new THREE.Group(); dragon.add(g);
+  mesh(ball, M.hide, V(0, 0.02, 0), g, [0.3, 0.27, 0.36]);
+  const sn = mesh(new THREE.CylinderGeometry(0.11, 0.19, 0.62, 7), M.hide, V(0, 0.04, 0.42), g);
+  sn.rotation.x = Math.PI / 2; sn.scale.z = 0.55;
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.1, 0.05); g.add(jaw);
+  const lj = mesh(new THREE.CylinderGeometry(0.08, 0.15, 0.58, 7), M.belly, V(0, -0.02, 0.34), jaw);
+  lj.rotation.x = Math.PI / 2; lj.scale.z = 0.42;
+  const glowMat = new THREE.MeshStandardMaterial({color: 0x330000, emissive: 0xff6a10, emissiveIntensity: 0});
+  mesh(ball, glowMat, V(0, -0.08, 0.36), g, [0.08, 0.05, 0.26]);
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const t1 = mesh(cone, M.horn, V(sx * 0.075, -0.05, 0.3 + i * 0.12), g, [0.022, 0.08, 0.022]); t1.rotation.x = Math.PI;
+      mesh(cone, M.horn, V(sx * 0.07, 0.02, 0.24 + i * 0.12), jaw, [0.02, 0.07, 0.02]);
+    }
+    const h1 = mesh(cone, M.horn, V(sx * 0.14, 0.17, -0.08), g, [0.065, 0.6, 0.065]); h1.rotation.set(-1.05, 0, sx * -0.35);
+    const h2 = mesh(cone, M.horn, V(sx * 0.1, 0.22, 0.02), g, [0.04, 0.32, 0.04]); h2.rotation.set(-0.55, 0, sx * -0.25);
+    mesh(ball, M.eye, V(sx * 0.19, 0.1, 0.17), g, [0.05, 0.035, 0.06]);
+    const brow = mesh(cone, M.spike, V(sx * 0.17, 0.16, 0.12), g, [0.04, 0.18, 0.04]); brow.rotation.set(-1.4, 0, sx * -0.4);
+    for (let k = 0; k < 3; k++) {
+      const f = mesh(cone, M.spike, V(sx * (0.2 + k * 0.03), -0.04 - k * 0.07, -0.18), g, [0.04, 0.25, 0.04]);
+      f.rotation.set(-1.9, 0, sx * -1.2);
     }
   }
-  ctx.beginPath(); ctx.moveTo(up[0][0], up[0][1]);
-  for (const p of up) ctx.lineTo(p[0], p[1]);
-  for (let i = n - 1; i >= 0; i--) ctx.lineTo(dn[i][0], dn[i][1]);
-  ctx.closePath(); ctx.fillStyle = hide || C.hide; ctx.fill();
-  ctx.beginPath(); ctx.moveTo(mid[0][0], mid[0][1]);
-  for (const p of mid) ctx.lineTo(p[0], p[1]);
-  for (let i = n - 1; i >= 0; i--) ctx.lineTo(dn[i][0], dn[i][1]);
-  ctx.closePath(); ctx.fillStyle = C.belly; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
-  ctx.strokeStyle = '#8a5a1e'; ctx.lineWidth = 1.2;
-  for (let i = 1; i < n - 1; i += 2) { ctx.beginPath(); ctx.moveTo(mid[i][0], mid[i][1]); ctx.lineTo(dn[i][0], dn[i][1]); ctx.stroke(); }
-  ctx.strokeStyle = C.hi; ctx.lineWidth = 2; ctx.globalAlpha = 0.6;
-  ctx.beginPath(); up.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); ctx.globalAlpha = 1;
-  return {up, dn};
+  const light = new THREE.PointLight(0xff7a2a, 0, 9, 2); scene.add(light);
+  return {g, jaw, glowMat, light};
 }
-
-function wing(sx, sy, f, back) {
-  const a = -1.95 + f * 0.5;
-  const wr = [sx + Math.cos(a) * 150, sy + Math.sin(a) * 150];
-  const tips = [[-2.15, 200], [-2.55, 205], [-2.95, 185], [-3.35, 150]].map(([ang, len]) => {
-    const g = ang + f * 0.35 * (1 + (ang + 2) * 0.3);
-    return [wr[0] + Math.cos(g) * len, wr[1] + Math.sin(g) * len];
-  });
-  const R = [sx - 115, sy + 50];
-  const g = ctx.createLinearGradient(wr[0], wr[1], R[0], R[1]);
-  g.addColorStop(0, back ? 'rgba(70,10,22,.95)' : 'rgba(140,26,38,.93)');
-  g.addColorStop(1, back ? 'rgba(35,4,12,.95)' : 'rgba(70,10,22,.93)');
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(wr[0], wr[1]); ctx.lineTo(tips[0][0], tips[0][1]);
-  const pts = [...tips, R];
-  for (let i = 1; i < pts.length; i++) {
-    const p = pts[i - 1], q = pts[i], m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-    ctx.quadraticCurveTo(m[0] + (wr[0] - m[0]) * 0.22, m[1] + (wr[1] - m[1]) * 0.22, q[0], q[1]);
-  }
-  ctx.closePath(); ctx.fillStyle = g; ctx.fill();
-  ctx.strokeStyle = back ? '#2a0610' : '#3a0912'; ctx.lineCap = 'round';
-  ctx.lineWidth = 11; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(wr[0], wr[1]); ctx.stroke();
-  ctx.lineWidth = 4;
-  for (const t of tips) { ctx.beginPath(); ctx.moveTo(wr[0], wr[1]); ctx.lineTo(t[0], t[1]); ctx.stroke(); }
-  ctx.fillStyle = C.horn; ctx.beginPath(); ctx.moveTo(wr[0] - 5, wr[1]); ctx.lineTo(wr[0] + 4, wr[1] - 18); ctx.lineTo(wr[0] + 6, wr[1] + 2); ctx.fill();
-}
-
-function leg(hx, hy, fx, fy, r) {
-  ctx.fillStyle = C.dark;
-  ctx.beginPath(); ctx.ellipse(hx, hy, r * 0.8, r * 1.2, 0.25, 0, 7); ctx.fill();
-  ctx.strokeStyle = C.dark; ctx.lineWidth = r * 0.55; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(hx + 4, hy + r * 0.6); ctx.lineTo(fx, fy - 8); ctx.stroke();
-  ctx.fillStyle = C.dark; ctx.beginPath(); ctx.ellipse(fx + 8, fy - 4, r * 0.75, 8, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = C.horn;
-  for (let k = 0; k < 3; k++) { const x = fx + 14 + k * 8; ctx.beginPath(); ctx.moveTo(x, fy - 6); ctx.lineTo(x + 10, fy + 1); ctx.lineTo(x, fy + 1); ctx.fill(); }
-}
-
-function head(x, y, ang, jaw, sc, heat) {
-  ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(sc, sc);
-  ctx.fillStyle = C.horn;
-  ctx.beginPath(); ctx.moveTo(-6, -14); ctx.quadraticCurveTo(-30, -32, -56, -30); ctx.quadraticCurveTo(-32, -22, -14, -4); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(2, -18); ctx.quadraticCurveTo(-12, -42, -36, -50); ctx.quadraticCurveTo(-16, -32, -6, -12); ctx.fill();
-  ctx.fillStyle = C.spike;
-  for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.moveTo(-20, -2 + k * 6); ctx.lineTo(-40 - k * 4, 4 + k * 8); ctx.lineTo(-18, 6 + k * 6); ctx.fill(); }
-  const ja = jaw * 0.6, tip = rot(58, 8, ja);
-  ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(62, -2); ctx.lineTo(tip[0] - 8, tip[1] + 4); ctx.closePath();
-  ctx.fillStyle = heat > 0.05 ? `rgb(${120 + heat * 135},${30 + heat * 120},20)` : '#3a0508'; ctx.fill();
-  ctx.save(); ctx.translate(-8, 4); ctx.rotate(ja);
-  ctx.fillStyle = C.tooth;
-  for (let tx = 16; tx < 56; tx += 9) { ctx.beginPath(); ctx.moveTo(tx, -1); ctx.lineTo(tx + 3, -8); ctx.lineTo(tx + 6, -1); ctx.fill(); }
-  ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(62, 0); ctx.quadraticCurveTo(66, 7, 57, 9); ctx.lineTo(4, 15); ctx.quadraticCurveTo(-8, 9, 0, -3);
-  ctx.fillStyle = C.hide; ctx.fill();
-  ctx.fillStyle = C.belly; ctx.beginPath(); ctx.moveTo(6, 10); ctx.lineTo(55, 7); ctx.lineTo(4, 15); ctx.fill();
-  ctx.restore();
-  ctx.save(); ctx.translate(-8, 0); ctx.rotate(-jaw * 0.22); ctx.translate(8, 0);
-  ctx.fillStyle = C.tooth;
-  for (let tx = 12; tx < 60; tx += 9) { ctx.beginPath(); ctx.moveTo(tx, 2); ctx.lineTo(tx + 3, 10); ctx.lineTo(tx + 6, 2); ctx.fill(); }
-  const g = ctx.createLinearGradient(0, -24, 0, 6); g.addColorStop(0, C.hi); g.addColorStop(1, C.hide);
-  ctx.beginPath(); ctx.moveTo(-24, -6); ctx.quadraticCurveTo(-20, -25, 6, -23); ctx.quadraticCurveTo(28, -21, 40, -12);
-  ctx.lineTo(64, -6); ctx.quadraticCurveTo(71, -1, 64, 4); ctx.lineTo(-6, 6); ctx.quadraticCurveTo(-24, 8, -24, -6);
-  ctx.fillStyle = g; ctx.fill();
-  ctx.fillStyle = C.spike; ctx.beginPath(); ctx.moveTo(2, -21); ctx.lineTo(28, -17); ctx.lineTo(8, -13); ctx.fill();
-  ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 12 + heat * 14;
-  ctx.fillStyle = heat > 0.5 ? '#fff1a0' : '#ffc830';
-  ctx.beginPath(); ctx.ellipse(16, -12, 5.5, 3.2, -0.15, 0, 7); ctx.fill();
-  ctx.shadowBlur = 0; ctx.fillStyle = '#000'; ctx.fillRect(15.3, -15, 1.4, 6);
-  ctx.fillStyle = C.spike; ctx.beginPath(); ctx.ellipse(58, -3, 3, 1.6, 0.3, 0, 7); ctx.fill();
-  ctx.restore(); ctx.restore();
-  const m = rot(66 * sc, 2 * sc, ang);
-  return [x + m[0], y + m[1]];
-}
-
-// Necks: base, rest-head position, bend control, facing, phase
 const NECKS = [
-  {b: [505, 392], h: [690, 165], c: [560, 230], face: -0.4, ph: 0},
-  {b: [528, 405], h: [800, 300], c: [690, 300], face: 0.05, ph: 2.1},
-  {b: [512, 425], h: [715, 470], c: [600, 500], face: 0.35, ph: 4.2}
-];
+  {b: V(1.3, 2.8, -0.35), h: V(3.0, 5.0, -1.4), c: V(1.6, 4.4, -0.9), face: V(1, 0.35, -0.3), ph: 0},
+  {b: V(1.55, 2.6, 0), h: V(4.0, 3.6, 0.1), c: V(2.7, 3.3, 0), face: V(1, 0.05, 0.05), ph: 2.1},
+  {b: V(1.3, 2.35, 0.35), h: V(3.2, 2.3, 1.5), c: V(2.0, 2.0, 1.1), face: V(1, -0.2, 0.4), ph: 4.2}
+].map(n => Object.assign(n, {segs: chain(22, s => 0.42 - 0.2 * s, 2), head: makeHead()}));
+
+// ---------- wings ----------
+function makeWing(side) {
+  const piv = new THREE.Group(); piv.position.set(0.25, 2.8, 0.55 * side); dragon.add(piv);
+  const S = V(0, 0, 0), Wr = V(0.5, 0.7, 2.0 * side), R = V(-2.2, -0.1, 0.3 * side);
+  const tips = [V(-0.5, 1.15, 4 * side), V(-1.7, 0.85, 4.1 * side), V(-2.8, 0.45, 3.4 * side), V(-3.3, 0.05, 2.2 * side)];
+  const poly = [tips[0]];
+  for (let i = 1; i < tips.length; i++) poly.push(tips[i - 1].clone().add(tips[i]).multiplyScalar(0.5).lerp(Wr, 0.22), tips[i]);
+  poly.push(tips[3].clone().add(R).multiplyScalar(0.5).lerp(Wr, 0.2), R, S);
+  const pos = [];
+  for (let i = 0; i < poly.length - 1; i++) for (const p of [Wr, poly[i], poly[i + 1]]) pos.push(p.x, p.y, p.z);
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  mesh(geo, M.mem, null, piv);
+  limb(S, Wr, 0.1, M.dark, piv);
+  for (const t of tips) limb(Wr, t, 0.045, M.dark, piv);
+  const claw = mesh(cone, M.horn, Wr, piv, [0.06, 0.3, 0.06]); claw.rotation.z = -0.6;
+  return piv;
+}
+const wings = [makeWing(1), makeWing(-1)];
+
+// ---------- world ----------
+const sun = new THREE.DirectionalLight(0xc9d2ff, 1.1); sun.position.set(-8, 14, 8);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40});
+scene.add(sun, new THREE.HemisphereLight(0x4a4a9a, 0x1a0a14, 0.4));
+const rock = mesh(new THREE.DodecahedronGeometry(1, 1), M.rock, V(0.2, -0.55, 0), scene, [4.4, 0.92, 3.3]);
+rock.receiveShadow = true;
+const ground = mesh(new THREE.CircleGeometry(80, 48), mat(0x0c0916, {roughness: 1}), V(0, -0.4, 0), scene);
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+let sd = 3; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+for (let i = 0; i < 6; i++) {
+  const a = rnd() * 6.28, d = 4.5 + rnd() * 2.5;
+  const b = mesh(new THREE.DodecahedronGeometry(1, 0), M.rock, V(Math.cos(a) * d, -0.2, Math.sin(a) * d), scene, [0.6 + rnd(), 0.4 + rnd() * 0.6, 0.6 + rnd()]);
+  b.rotation.y = rnd() * 3; b.receiveShadow = b.castShadow = true;
+}
+const mtn = mat(0x171029, {roughness: 1});
+for (let i = 0; i < 22; i++) {
+  const a = i / 22 * 6.28 + rnd() * 0.2, d = 38 + rnd() * 14, h = 7 + rnd() * 12;
+  mesh(new THREE.ConeGeometry(5 + rnd() * 6, h, 5), mtn, V(Math.cos(a) * d, h / 2 - 0.5, Math.sin(a) * d), scene).rotation.y = rnd() * 3;
+}
+dragon.traverse(o => { if (o.isMesh) o.castShadow = true; });
+
+const cvs = document.createElement('canvas'); cvs.width = cvs.height = 64;
+const g2 = cvs.getContext('2d'), rg = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+rg.addColorStop(0, '#fff'); rg.addColorStop(0.35, 'rgba(255,255,255,.6)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+g2.fillStyle = rg; g2.fillRect(0, 0, 64, 64);
+const dot = new THREE.CanvasTexture(cvs);
+
+const moon = mesh(new THREE.SphereGeometry(4, 32, 16), new THREE.MeshBasicMaterial({color: 0xf6ead0, fog: false}), V(-40, 30, -60), scene);
+const halo = new THREE.Sprite(new THREE.SpriteMaterial({map: dot, color: 0xffe6be, opacity: 0.45, fog: false, depthWrite: false}));
+halo.position.copy(moon.position); halo.scale.setScalar(34); scene.add(halo);
+
+const sp = [];
+for (let i = 0; i < 1400; i++) {
+  const u = rnd() * 6.28, v = 0.05 + rnd() * 1.45, r = 120;
+  sp.push(Math.cos(u) * Math.cos(v) * r, Math.sin(v) * r, Math.sin(u) * Math.cos(v) * r);
+}
+const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+scene.add(new THREE.Points(sg, new THREE.PointsMaterial({color: 0xfff6e0, size: 1.6, sizeAttenuation: false, fog: false})));
+
+// fire + embers
+const NP = 2000, fp = new Float32Array(NP * 3), fc = new Float32Array(NP * 3), fv = new Float32Array(NP * 3), fl = new Float32Array(NP);
+fp.fill(-999); let fi = 0;
+const fg = new THREE.BufferGeometry();
+fg.setAttribute('position', new THREE.BufferAttribute(fp, 3)); fg.setAttribute('color', new THREE.BufferAttribute(fc, 3));
+const fireMat = new THREE.PointsMaterial({size: 0.7, map: dot, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true});
+const firePts = new THREE.Points(fg, fireMat); firePts.frustumCulled = false; scene.add(firePts);
+function emit(p, d) {
+  const i = fi++ % NP, s = 7 + Math.random() * 3;
+  fp[i * 3] = p.x; fp[i * 3 + 1] = p.y; fp[i * 3 + 2] = p.z;
+  fv[i * 3] = d.x * s + (Math.random() - 0.5) * 1.6; fv[i * 3 + 1] = d.y * s + (Math.random() - 0.5) * 1.6; fv[i * 3 + 2] = d.z * s + (Math.random() - 0.5) * 1.6;
+  fl[i] = 0.8 + Math.random() * 0.4;
+}
+const NE = 260, ep = new Float32Array(NE * 3);
+for (let i = 0; i < NE; i++) { ep[i * 3] = (rnd() - 0.5) * 24; ep[i * 3 + 1] = rnd() * 10; ep[i * 3 + 2] = (rnd() - 0.5) * 24; }
+const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+scene.add(new THREE.Points(eg, new THREE.PointsMaterial({color: 0xff8a3a, size: 0.12, map: dot, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true})));
+
+// ---------- roar control ----------
 const roarAt = [-9, -9, -9];
-let T = 0, last = performance.now(), nextAuto = 1.2, autoI = 0;
-const fire = [], embers = [];
+let T = 0, nextAuto = 1.2, autoI = 0;
 const env = i => { const a = T - roarAt[i]; return a < 0 || a > 2 ? 0 : a < 0.3 ? a / 0.3 : a > 1.6 ? (2 - a) / 0.4 : 1; };
 function roarAll() { for (let i = 0; i < 3; i++) roarAt[i] = T + i * 0.08; nextAuto = T + 3.2; }
-cv.addEventListener('click', roarAll);
 document.getElementById('roar').addEventListener('click', roarAll);
+let down = null;
+cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+cv.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) roarAll(); down = null; });
 
-function backdrop() {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#05061a'); sky.addColorStop(0.55, '#1a1440'); sky.addColorStop(1, '#3b1a35');
-  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
-  for (const s of stars) {
-    ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(T * 0.8 + s.p));
-    ctx.fillStyle = '#fff6e0'; ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, 7); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  const mx = W * (W < 600 ? 0.8 : 0.14), my = H * (W < 600 ? 0.3 : 0.47), mr = Math.min(W, H) * 0.075;
-  const glow = ctx.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 5);
-  glow.addColorStop(0, 'rgba(255,230,190,.28)'); glow.addColorStop(1, 'rgba(255,230,190,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#f6ead0'; ctx.beginPath(); ctx.arc(mx, my, mr, 0, 7); ctx.fill();
-  ctx.fillStyle = 'rgba(180,160,140,.25)';
-  [[-.3, -.2, .22], [.25, .15, .3], [.1, -.4, .14]].forEach(([dx, dy, r]) => { ctx.beginPath(); ctx.arc(mx + dx * mr, my + dy * mr, r * mr, 0, 7); ctx.fill(); });
-  const ridge = (arr, col) => {
-    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, H);
-    arr.forEach((v, i) => ctx.lineTo(i / (arr.length - 1) * W, v * H)); ctx.lineTo(W, H); ctx.fill();
-  };
-  ridge(far, '#24183f'); ridge(near, '#170f2a');
-}
-
-function dragon() {
-  const t = T;
-  const flap = Math.sin(t * 2.3), breath = 1 + Math.sin(t * 1.6) * 0.025;
-  const bob = Math.sin(t * 2.3 + 0.6) * 4;
-  // crag
-  const bottom = (H - OY) / S + 20, left = -OX / S - 20, right = (W - OX) / S + 20;
-  const rock = ctx.createLinearGradient(0, 540, 0, bottom);
-  rock.addColorStop(0, '#2c2238'); rock.addColorStop(1, '#0b0814');
-  ctx.fillStyle = rock; ctx.beginPath(); ctx.moveTo(left, bottom); ctx.lineTo(left, 640);
-  ctx.lineTo(150, 610); ctx.lineTo(230, 560); ctx.lineTo(300, 548); ctx.lineTo(420, 552); ctx.lineTo(560, 546);
-  ctx.lineTo(640, 566); ctx.lineTo(720, 620); ctx.lineTo(right, 660); ctx.lineTo(right, bottom); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,220,190,.18)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(150, 610); ctx.lineTo(230, 560); ctx.lineTo(300, 548); ctx.lineTo(420, 552); ctx.stroke();
-
-  ctx.save(); ctx.translate(0, bob * 0.3);
-  wing(495, 372 + bob, flap, true);
-  // tail
-  const w1 = Math.sin(t * 1.3) * 30, w2 = Math.sin(t * 1.3 - 1.2) * 40;
-  const tail = Array.from({length: 32}, (_, i) => cb([330, 455], [240, 530], [130, 560 + w1], [50, 470 + w2], i / 31));
-  const tt = tube(tail, 64, 6, 10);
-  const e = tail[31], p = tail[29], ta = Math.atan2(e[1] - p[1], e[0] - p[0]);
-  ctx.save(); ctx.translate(e[0], e[1]); ctx.rotate(ta); ctx.fillStyle = C.spike;
-  ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(10, -16); ctx.lineTo(30, 0); ctx.lineTo(10, 16); ctx.fill(); ctx.restore();
-  leg(380, 485, 345, 548, 34);
-  // body
-  ctx.save(); ctx.translate(440, 445); ctx.rotate(-0.12); ctx.scale(1, breath);
-  ctx.fillStyle = C.spike;
-  for (let a = Math.PI + 0.45; a < Math.PI * 2 - 0.35; a += 0.24) {
-    const x = Math.cos(a) * 135, y = Math.sin(a) * 74;
-    ctx.beginPath(); ctx.moveTo(x - 10, y + 4); ctx.lineTo(x - 8, y - 24); ctx.lineTo(x + 10, y + 4); ctx.fill();
-  }
-  const bg = ctx.createRadialGradient(-20, -40, 10, 0, 0, 150);
-  bg.addColorStop(0, C.hi); bg.addColorStop(1, C.hide);
-  ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(0, 0, 138, 74, 0, 0, 7); ctx.fill();
-  ctx.save(); ctx.clip();
-  ctx.fillStyle = C.belly; ctx.beginPath(); ctx.ellipse(10, 58, 125, 42, 0, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#8a5a1e'; ctx.lineWidth = 1.5;
-  for (let x = -100; x < 120; x += 18) { ctx.beginPath(); ctx.moveTo(x, 20); ctx.quadraticCurveTo(x + 6, 50, x, 80); ctx.stroke(); }
-  ctx.restore(); ctx.restore();
-  wing(470, 380 + bob, Math.sin(t * 2.3 + 0.15), false);
-  leg(500, 485, 525, 548, 30);
-
-  // necks and heads, back to front
-  const mouths = [];
-  for (const i of [0, 2, 1]) {
-    const n = NECKS[i], r = env(i), ph = n.ph;
-    const hx = n.h[0] + Math.sin(t * 0.9 + ph) * 22 - r * 18, hy = n.h[1] + Math.sin(t * 1.3 + ph) * 18 + bob * 0.5;
-    const pts = [];
-    for (let k = 0; k <= 26; k++) {
-      const s = k / 26, q = qb(n.b, n.c, [hx, hy], s), q2 = qb(n.b, n.c, [hx, hy], Math.min(1, s + 0.02));
-      let dx = q2[0] - q[0], dy = q2[1] - q[1]; const l = Math.hypot(dx, dy) || 1;
-      const off = Math.sin(Math.PI * s) * Math.sin(s * 7 - t * 2.4 + ph) * 12;
-      pts.push([q[0] + dy / l * off, q[1] - dx / l * off]);
-    }
-    tube(pts, 46, 26, 7);
-    const a = pts[26], b = pts[23];
-    const ang = Math.atan2(a[1] - b[1], a[0] - b[0]) * 0.45 + n.face * 0.55 + Math.sin(t * 1.7 + ph) * 0.08 - r * 0.12;
-    mouths[i] = [head(a[0], a[1], ang, 0.15 + r * 0.55 + Math.max(0, Math.sin(t * 0.7 + ph)) * 0.1, 1.15, r), ang, r];
-  }
-  ctx.restore();
-  return mouths.map(([[x, y], a, r]) => [x, y + bob * 0.3, a, r]);
-}
-
-function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  T += dt * (reduce ? 0.25 : 1);
-  const k = dt * 60;
+// ---------- animate ----------
+const clock = new THREE.Clock(), mouth = V(), dir = V(), look = V();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = (T += dt * (reduce ? 0.25 : 1));
   if (!reduce && T > nextAuto) { roarAt[autoI] = T; autoI = (autoI + 1) % 3; nextAuto = T + 2.7; }
+  body.scale.y = 0.95 * (1 + Math.sin(t * 1.6) * 0.03);
+  wings.forEach((w, k) => { const s = k ? -1 : 1; w.rotation.x = -s * (0.25 + 0.7 * Math.sin(t * 2.3)); w.rotation.y = s * 0.15 * Math.sin(t * 2.3 + 1); });
 
-  backdrop();
-  ctx.setTransform(dpr * S, 0, 0, dpr * S, dpr * OX, dpr * OY);
-  const mouths = dragon();
+  const w1 = Math.sin(t * 1.3) * 1.1, w2 = Math.sin(t * 1.3 - 1.2) * 1.5;
+  const tp = Array.from({length: 32}, (_, i) => cub(V(-1.4, 1.9, 0), V(-2.8, 1.1, 0.2 * w1), V(-4.0, 0.45, w1), V(-5.3, 0.9 + Math.sin(t * 1.7) * 0.3, w2), i / 31));
+  place(tail, tp, 1);
+  tip.position.copy(tp[31]); tip.quaternion.setFromUnitVectors(UP, tp[31].clone().sub(tp[29]).normalize());
 
-  for (const [x, y, a, r] of mouths) {
-    if (r > 0.6) for (let j = 0; j < 5 * k; j++) {
-      const sp = 7 + Math.random() * 4, da = (Math.random() - 0.5) * 0.35;
-      fire.push({x, y, vx: Math.cos(a + da) * sp, vy: Math.sin(a + da) * sp, life: 1, dec: 0.018 + Math.random() * 0.012, r: 5 + Math.random() * 6});
+  NECKS.forEach((n, i) => {
+    const r = env(i), ph = n.ph;
+    const hp = n.h.clone().add(V(Math.sin(t * 0.9 + ph) * 0.35 - r * 0.35, Math.sin(t * 1.3 + ph) * 0.3, Math.sin(t * 0.7 + ph) * 0.4));
+    const pts = [];
+    for (let k = 0; k < 22; k++) {
+      const s = k / 21, w = Math.sin(Math.PI * s);
+      pts.push(bez(n.b, n.c, hp, s).add(V(0, w * Math.sin(s * 6 - t * 2.4 + ph) * 0.22, w * Math.cos(s * 5 - t * 2 + ph) * 0.18)));
     }
-    if (r > 0) {
-      const g = ctx.createRadialGradient(x, y, 0, x, y, 220);
-      g.addColorStop(0, `rgba(255,140,40,${0.35 * r})`); g.addColorStop(1, 'rgba(255,140,40,0)');
-      ctx.fillStyle = g; ctx.fillRect(x - 220, y - 220, 440, 440);
-    }
-  }
-  ctx.globalCompositeOperation = 'lighter';
-  for (let i = fire.length - 1; i >= 0; i--) {
-    const p = fire[i];
-    p.x += p.vx * k; p.y += p.vy * k; p.vx *= 1 - 0.02 * k; p.vy = p.vy * (1 - 0.02 * k) - 0.06 * k; p.life -= p.dec * k;
-    if (p.life <= 0) { fire.splice(i, 1); continue; }
-    const f = p.life, col = f > 0.75 ? '255,245,200' : f > 0.45 ? '255,160,50' : '220,50,20';
-    ctx.fillStyle = `rgba(${col},${Math.min(1, f * 0.9)})`;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (2.2 - f * 1.4), 0, 7); ctx.fill();
-  }
-  ctx.globalCompositeOperation = 'source-over';
+    place(n.segs, pts, -1);
+    const h = n.head, end = pts[21];
+    dir.copy(end).sub(pts[19]).normalize().multiplyScalar(0.45).add(look.copy(n.face).normalize().multiplyScalar(0.55));
+    dir.y += Math.sin(t * 1.7 + ph) * 0.08 - r * 0.12; dir.normalize();
+    h.g.position.copy(end).addScaledVector(dir, 0.12);
+    h.g.lookAt(look.copy(h.g.position).add(dir));
+    h.jaw.rotation.x = 0.12 + r * 0.6 + Math.max(0, Math.sin(t * 0.7 + ph)) * 0.1;
+    h.glowMat.emissiveIntensity = r * 3;
+    mouth.set(0, -0.06, 0.75); h.g.localToWorld(mouth);
+    h.light.position.copy(mouth).addScaledVector(dir, 1.4); h.light.intensity = r * 4;
+    if (r > 0.6) for (let j = 0; j < Math.ceil(dt * 360); j++) emit(mouth, dir);
+  });
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (!reduce && Math.random() < 0.3 * k) embers.push({x: Math.random() * W, y: H + 5, v: 0.4 + Math.random() * 0.8, p: Math.random() * 6, l: 1});
-  ctx.globalCompositeOperation = 'lighter';
-  for (let i = embers.length - 1; i >= 0; i--) {
-    const e = embers[i]; e.y -= e.v * k; e.x += Math.sin(T * 2 + e.p) * 0.4 * k; e.l -= 0.003 * k;
-    if (e.l <= 0) { embers.splice(i, 1); continue; }
-    ctx.fillStyle = `rgba(255,140,50,${e.l * 0.8})`; ctx.beginPath(); ctx.arc(e.x, e.y, 1.6, 0, 7); ctx.fill();
+  for (let i = 0; i < NP; i++) {
+    if (fl[i] <= 0) { fc[i * 3] = fc[i * 3 + 1] = fc[i * 3 + 2] = 0; continue; }
+    fl[i] -= dt * 1.3;
+    const f = Math.max(0, fl[i]), d = 1 - dt * 1.8;
+    fv[i * 3] *= d; fv[i * 3 + 1] = fv[i * 3 + 1] * d + dt * 2.2; fv[i * 3 + 2] *= d;
+    fp[i * 3] += fv[i * 3] * dt; fp[i * 3 + 1] += fv[i * 3 + 1] * dt; fp[i * 3 + 2] += fv[i * 3 + 2] * dt;
+    fc[i * 3] = Math.min(1, f * 1.3); fc[i * 3 + 1] = f * (0.25 + 0.7 * f); fc[i * 3 + 2] = f * Math.max(0, f - 0.6) * 1.5;
   }
-  ctx.globalCompositeOperation = 'source-over';
-  const fog = ctx.createLinearGradient(0, H * 0.8, 0, H);
-  fog.addColorStop(0, 'rgba(60,30,70,0)'); fog.addColorStop(1, 'rgba(60,30,70,.45)');
-  ctx.fillStyle = fog; ctx.fillRect(0, H * 0.8, W, H * 0.2);
-  requestAnimationFrame(frame);
+  fg.attributes.position.needsUpdate = fg.attributes.color.needsUpdate = true;
+  for (let i = 0; i < NE; i++) {
+    ep[i * 3 + 1] += dt * 0.5; ep[i * 3] += Math.sin(t + i) * dt * 0.2;
+    if (ep[i * 3 + 1] > 10) ep[i * 3 + 1] = 0;
+  }
+  eg.attributes.position.needsUpdate = true;
+  controls.update();
+  renderer.render(scene, camera);
+});
 }
-requestAnimationFrame(frame);
 }
 </script>
 </body>
