@@ -35,8 +35,8 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
   <button id="roar" type="button">Breathe fire</button>
   <p id="hint">Drag to walk around it · scroll or pinch to zoom · tap to make it roar</p>
 </header>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 {
 const status = document.getElementById('status');
@@ -71,18 +71,40 @@ const far = Math.max(1, 1.25 / camera.aspect);
 if (camera.aspect < 0.8) { target.y = 3.9; controls.target.copy(target); }
 camera.position.copy(target).add(new THREE.Vector3(5.2, 1.6, 9).multiplyScalar(far));
 
+
 // ---------- helpers ----------
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({color: c, roughness: 0.62, metalness: 0.08, flatShading: true}, o));
-const M = {
-  hide: mat(0x6a0e1b), dark: mat(0x4a0b16), belly: mat(0xd9a441, {roughness: 0.45}), spike: mat(0x2a0710),
-  horn: mat(0xe2d3ad, {roughness: 0.35}), rock: mat(0x1f1a2c, {roughness: 0.95}),
-  eye: new THREE.MeshStandardMaterial({color: 0xffcc33, emissive: 0xffaa00, emissiveIntensity: 2.2}),
-  mem: mat(0x5c0f1c, {side: THREE.DoubleSide, roughness: 0.85, transparent: true, opacity: 0.96})
-};
-const ball = new THREE.IcosahedronGeometry(1, 1);
-const cone = new THREE.ConeGeometry(1, 1, 6); cone.translate(0, 0.5, 0);
 const UP = V(0, 1, 0);
+const bez = (a, c, b, s) => V(0, 0, 0).addScaledVector(a, (1 - s) ** 2).addScaledVector(c, 2 * s * (1 - s)).addScaledVector(b, s * s);
+const cub = (a, c1, c2, b, s) => V(0, 0, 0).addScaledVector(a, (1 - s) ** 3).addScaledVector(c1, 3 * s * (1 - s) ** 2).addScaledVector(c2, 3 * s * s * (1 - s)).addScaledVector(b, s ** 3);
+
+// Procedural overlapping-scale pattern, used as a bump map so the hide reads as scaled, not faceted
+const scaleCanvas = document.createElement('canvas'); scaleCanvas.width = scaleCanvas.height = 256;
+{
+  const g = scaleCanvas.getContext('2d'), n = 8, w = 256 / n;
+  g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
+  for (let row = -2; row <= n * 2 + 1; row++) for (let col = -1; col <= n; col++) {
+    const x = (col + (row % 2 ? 0.5 : 0)) * w, y = row * w * 0.5;
+    const gr = g.createRadialGradient(x, y - w * 0.1, 1, x, y, w * 0.62);
+    gr.addColorStop(0, '#e0e0e0'); gr.addColorStop(0.7, '#909090'); gr.addColorStop(1, '#303030');
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, w * 0.6, 0, Math.PI); g.fill();
+  }
+}
+const bump = (rx, ry) => { const t = new THREE.CanvasTexture(scaleCanvas); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); return t; };
+const mk = (c, o) => new THREE.MeshStandardMaterial(Object.assign({color: c, roughness: 0.5, metalness: 0.12}, o));
+const M = {
+  hide: mk(0x560915, {bumpMap: bump(5, 3), bumpScale: 0.02}),
+  skin: mk(0xffffff, {vertexColors: true, bumpMap: bump(1, 1), bumpScale: 0.02}),
+  bone: mk(0xffffff, {vertexColors: true, roughness: 0.3}),
+  belly: mk(0xd9a441, {roughness: 0.4}), spike: mk(0x2a0710, {roughness: 0.35}),
+  horn: mk(0xe2d3ad, {roughness: 0.3}), dark: mk(0x3e0912, {roughness: 0.55}),
+  rock: mk(0x1f1a2c, {roughness: 0.95}),
+  eye: new THREE.MeshStandardMaterial({color: 0xffcc33, emissive: 0xffaa00, emissiveIntensity: 2.2}),
+  mem: mk(0x5c0f1c, {side: THREE.DoubleSide, roughness: 0.7})
+};
+const COL = {hide: new THREE.Color(0x560915), belly: new THREE.Color(0xd9a441), horn: new THREE.Color(0xe2d3ad)};
+const ball = new THREE.SphereGeometry(1, 48, 32);
+const cone = new THREE.ConeGeometry(1, 1, 16); cone.translate(0, 0.5, 0);
 const dragon = new THREE.Group(); scene.add(dragon);
 function mesh(g, m, p, parent, s) {
   const o = new THREE.Mesh(g, m); if (p) o.position.copy(p);
@@ -90,13 +112,55 @@ function mesh(g, m, p, parent, s) {
 }
 function limb(a, b, r, m, parent) {
   const d = b.clone().sub(a), L = d.length();
-  const o = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r, L, 7), m);
+  const o = new THREE.Mesh(new THREE.CapsuleGeometry(r, L, 8, 16), m);
   o.position.copy(a).add(b).multiplyScalar(0.5); o.quaternion.setFromUnitVectors(UP, d.normalize());
   (parent || dragon).add(o); return o;
 }
 function spikeAt(p, dir, s, parent) {
   const o = mesh(cone, M.spike, p, parent, [s * 0.3, s, s * 0.3]);
   o.quaternion.setFromUnitVectors(UP, dir.clone().normalize()); return o;
+}
+
+// A smooth tapered tube whose spine can move every frame; underside blends to the belly colour
+const tT = V(), tU = V(), tB = V();
+function frameAt(pts, i) {
+  const n = pts.length;
+  tT.copy(pts[Math.min(i + 1, n - 1)]).sub(pts[Math.max(i - 1, 0)]).normalize();
+  tU.copy(UP).addScaledVector(tT, -tT.dot(UP)); if (tU.lengthSq() < 1e-4) tU.set(-1, 0, 0); tU.normalize();
+  tB.crossVectors(tT, tU);
+}
+function Tube(n, rad, ulen, mat, parent) {
+  const cnt = n * (rad + 1), pos = new Float32Array(cnt * 3), nor = new Float32Array(cnt * 3), col = new Float32Array(cnt * 3), uv = new Float32Array(cnt * 2), idx = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j <= rad; j++) { const k = i * (rad + 1) + j; uv[k * 2] = i / (n - 1) * ulen; uv[k * 2 + 1] = j / rad * 2; }
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < rad; j++) { const a = i * (rad + 1) + j, b = a + rad + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+  const geo = new THREE.BufferGeometry(); geo.setIndex(idx);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; (parent || dragon).add(m);
+  return {m, update(pts, rFn, top, bel) {
+    for (let i = 0; i < n; i++) {
+      frameAt(pts, i); const p = pts[i], r = rFn(i / (n - 1));
+      for (let j = 0; j <= rad; j++) {
+        const a = j / rad * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), k = (i * (rad + 1) + j) * 3;
+        const nx = ca * tU.x + sa * tB.x, ny = ca * tU.y + sa * tB.y, nz = ca * tU.z + sa * tB.z;
+        pos[k] = p.x + nx * r; pos[k + 1] = p.y + ny * r; pos[k + 2] = p.z + nz * r;
+        nor[k] = nx; nor[k + 1] = ny; nor[k + 2] = nz;
+        const f = Math.min(1, Math.max(0, (-ca - 0.2) / 0.4));
+        col[k] = top.r + (bel.r - top.r) * f; col[k + 1] = top.g + (bel.g - top.g) * f; col[k + 2] = top.b + (bel.b - top.b) * f;
+      }
+    }
+    for (const at of ['position', 'normal', 'color']) geo.attributes[at].needsUpdate = true;
+  }};
+}
+function makeSpikes(n, step) { return Array.from({length: Math.floor((n - 6) / step) + 1}, () => mesh(cone, M.spike)); }
+const dA = V();
+function placeSpikes(list, pts, step, rFn, sweep) {
+  list.forEach((sp, k) => {
+    const i = 2 + k * step, r = rFn(i / (pts.length - 1)); frameAt(pts, i);
+    sp.position.copy(pts[i]).addScaledVector(tU, r * 0.85);
+    dA.copy(tU).addScaledVector(tT, sweep * 0.8).normalize();
+    sp.quaternion.setFromUnitVectors(UP, dA); sp.scale.set(r * 0.25, r * 1.05, r * 0.25);
+  });
 }
 
 // ---------- body ----------
@@ -106,96 +170,84 @@ mesh(ball, M.hide, V(1.05, 2.45, 0), null, [0.85, 0.8, 0.75]);
 mesh(ball, M.belly, V(1.2, 2.2, 0), null, [0.68, 0.6, 0.6]);
 for (let x = -1.3; x <= 1.0; x += 0.28) {
   const y = 2.1 + 0.93 * Math.sqrt(Math.max(0, 1 - (x / 1.65) ** 2));
-  spikeAt(V(x, y - 0.05, 0), V(-0.5, 1, 0), 0.5);
+  spikeAt(V(x, y - 0.06, 0), V(-0.5, 1, 0), 0.5);
 }
 function leg(hx, kx, fx, z, s) {
   mesh(ball, M.hide, V(hx, 1.7, z), null, [0.5 * s, 0.65 * s, 0.4 * s]);
   const hip = V(hx, 1.4, z), knee = V(kx, 0.8, z), foot = V(fx, 0.38, z);
-  limb(hip, knee, 0.24 * s, M.dark); limb(knee, foot, 0.17 * s, M.dark);
+  limb(hip, knee, 0.22 * s, M.dark); limb(knee, foot, 0.15 * s, M.dark);
   mesh(ball, M.dark, V(fx + 0.15, 0.33, z), null, [0.36, 0.12, 0.24]);
   for (const dz of [-0.14, 0, 0.14]) {
-    const c = mesh(cone, M.horn, V(fx + 0.4, 0.3, z + dz), null, [0.05, 0.2, 0.05]); c.rotation.z = -Math.PI / 2;
+    const c = mesh(cone, M.horn, V(fx + 0.42, 0.3, z + dz), null, [0.05, 0.2, 0.05]); c.rotation.z = -Math.PI / 2;
   }
 }
 for (const z of [-0.75, 0.75]) leg(-0.9, -0.5, -0.85, z, 1);
 for (const z of [-0.6, 0.6]) leg(1.0, 1.3, 1.15, z, 0.85);
 
-// ---------- chains (necks, tail) ----------
-function chain(n, rFn, every) {
-  return Array.from({length: n}, (_, i) => {
-    const r = rFn(i / (n - 1));
-    return {r, h: mesh(ball, M.hide), b: mesh(ball, M.belly), sp: every && i % every === 1 && i < n - 2 ? mesh(cone, M.spike) : null};
-  });
-}
-const tA = V(), uA = V(), dA = V();
-function place(segs, pts, sweep) {
-  segs.forEach((g, i) => {
-    const p = pts[i];
-    tA.copy(pts[Math.min(i + 1, pts.length - 1)]).sub(pts[Math.max(i - 1, 0)]).normalize();
-    uA.copy(UP).addScaledVector(tA, -tA.dot(UP)); if (uA.lengthSq() < 1e-4) uA.set(-1, 0, 0); uA.normalize();
-    g.h.position.copy(p); g.h.scale.setScalar(g.r);
-    g.b.position.copy(p).addScaledVector(uA, -g.r * 0.4); g.b.scale.setScalar(g.r * 0.72);
-    if (g.sp) {
-      g.sp.position.copy(p).addScaledVector(uA, g.r * 0.75);
-      dA.copy(uA).addScaledVector(tA, sweep * 0.8).normalize();
-      g.sp.quaternion.setFromUnitVectors(UP, dA); g.sp.scale.set(g.r * 0.3, g.r * 1.1, g.r * 0.3);
-    }
-  });
-}
-const bez = (a, c, b, s) => V(0, 0, 0).addScaledVector(a, (1 - s) ** 2).addScaledVector(c, 2 * s * (1 - s)).addScaledVector(b, s * s);
-const cub = (a, c1, c2, b, s) => V(0, 0, 0).addScaledVector(a, (1 - s) ** 3).addScaledVector(c1, 3 * s * (1 - s) ** 2).addScaledVector(c2, 3 * s * s * (1 - s)).addScaledVector(b, s ** 3);
-
-const tail = chain(32, s => 0.62 * (1 - s) + 0.07, 2);
+// ---------- tail ----------
+const tailR = s => 0.62 * (1 - s) ** 1.2 + 0.05;
+const tail = Tube(50, 18, 10, M.skin), tailSpikes = makeSpikes(50, 4);
 const tip = mesh(cone, M.spike, null, null, [0.28, 0.55, 0.08]);
 
 // ---------- heads ----------
 function makeHead() {
   const g = new THREE.Group(); dragon.add(g);
-  mesh(ball, M.hide, V(0, 0.02, 0), g, [0.3, 0.27, 0.36]);
-  const sn = mesh(new THREE.CylinderGeometry(0.11, 0.19, 0.62, 7), M.hide, V(0, 0.04, 0.42), g);
-  sn.rotation.x = Math.PI / 2; sn.scale.z = 0.55;
-  const jaw = new THREE.Group(); jaw.position.set(0, -0.1, 0.05); g.add(jaw);
-  const lj = mesh(new THREE.CylinderGeometry(0.08, 0.15, 0.58, 7), M.belly, V(0, -0.02, 0.34), jaw);
-  lj.rotation.x = Math.PI / 2; lj.scale.z = 0.42;
+  mesh(ball, M.hide, V(0, 0.03, 0), g, [0.27, 0.25, 0.32]);
+  mesh(ball, M.hide, V(0, 0.03, 0.38), g, [0.16, 0.12, 0.36]);
+  mesh(ball, M.hide, V(0, 0.08, 0.64), g, [0.085, 0.06, 0.1]);
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.07, 0.05); g.add(jaw);
+  mesh(ball, M.belly, V(0, -0.02, 0.3), jaw, [0.13, 0.06, 0.32]);
   const glowMat = new THREE.MeshStandardMaterial({color: 0x330000, emissive: 0xff6a10, emissiveIntensity: 0});
-  mesh(ball, glowMat, V(0, -0.08, 0.36), g, [0.08, 0.05, 0.26]);
+  mesh(ball, glowMat, V(0, -0.06, 0.34), g, [0.09, 0.04, 0.26]);
   for (const sx of [-1, 1]) {
     for (let i = 0; i < 4; i++) {
-      const t1 = mesh(cone, M.horn, V(sx * 0.075, -0.05, 0.3 + i * 0.12), g, [0.022, 0.08, 0.022]); t1.rotation.x = Math.PI;
-      mesh(cone, M.horn, V(sx * 0.07, 0.02, 0.24 + i * 0.12), jaw, [0.02, 0.07, 0.02]);
+      const t1 = mesh(cone, M.horn, V(sx * 0.1, -0.05, 0.24 + i * 0.1), g, [0.02, 0.08, 0.02]); t1.rotation.x = Math.PI;
+      mesh(cone, M.horn, V(sx * 0.085, 0.01, 0.2 + i * 0.1), jaw, [0.018, 0.07, 0.018]);
     }
-    const h1 = mesh(cone, M.horn, V(sx * 0.14, 0.17, -0.08), g, [0.065, 0.6, 0.065]); h1.rotation.set(-1.05, 0, sx * -0.35);
-    const h2 = mesh(cone, M.horn, V(sx * 0.1, 0.22, 0.02), g, [0.04, 0.32, 0.04]); h2.rotation.set(-0.55, 0, sx * -0.25);
-    mesh(ball, M.eye, V(sx * 0.19, 0.1, 0.17), g, [0.05, 0.035, 0.06]);
-    const brow = mesh(cone, M.spike, V(sx * 0.17, 0.16, 0.12), g, [0.04, 0.18, 0.04]); brow.rotation.set(-1.4, 0, sx * -0.4);
+    for (const [len, x0, rise, rr] of [[0.75, 0.13, 0.45, 0.06], [0.4, 0.09, 0.3, 0.04]]) {
+      const pts = Array.from({length: 14}, (_, k) => { const s = k / 13; return V(sx * (x0 + 0.12 * s), 0.14 + rise * s - 0.3 * s * s * len, -0.05 - len * s); });
+      Tube(14, 12, 1, M.bone, g).update(pts, s => rr * (1 - s) + 0.004, COL.horn, COL.horn);
+    }
+    mesh(ball, M.eye, V(sx * 0.165, 0.11, 0.2), g, [0.05, 0.035, 0.06]);
+    mesh(ball, M.hide, V(sx * 0.14, 0.17, 0.17), g, [0.07, 0.035, 0.14]).rotation.y = sx * 0.3;
     for (let k = 0; k < 3; k++) {
-      const f = mesh(cone, M.spike, V(sx * (0.2 + k * 0.03), -0.04 - k * 0.07, -0.18), g, [0.04, 0.25, 0.04]);
+      const f = mesh(cone, M.spike, V(sx * (0.2 + k * 0.02), -0.02 - k * 0.07, -0.15), g, [0.035, 0.25, 0.035]);
       f.rotation.set(-1.9, 0, sx * -1.2);
     }
   }
   const light = new THREE.PointLight(0xff7a2a, 0, 9, 2); scene.add(light);
   return {g, jaw, glowMat, light};
 }
+const neckR = s => 0.42 - 0.18 * s;
 const NECKS = [
   {b: V(1.3, 2.8, -0.35), h: V(3.0, 5.0, -1.4), c: V(1.6, 4.4, -0.9), face: V(1, 0.35, -0.3), ph: 0},
   {b: V(1.55, 2.6, 0), h: V(4.0, 3.6, 0.1), c: V(2.7, 3.3, 0), face: V(1, 0.05, 0.05), ph: 2.1},
   {b: V(1.3, 2.35, 0.35), h: V(3.2, 2.3, 1.5), c: V(2.0, 2.0, 1.1), face: V(1, -0.2, 0.4), ph: 4.2}
-].map(n => Object.assign(n, {segs: chain(22, s => 0.42 - 0.2 * s, 2), head: makeHead()}));
+].map(n => Object.assign(n, {tube: Tube(40, 20, 8, M.skin), spikes: makeSpikes(40, 4), head: makeHead()}));
 
 // ---------- wings ----------
 function makeWing(side) {
   const piv = new THREE.Group(); piv.position.set(0.25, 2.8, 0.55 * side); dragon.add(piv);
   const S = V(0, 0, 0), Wr = V(0.5, 0.7, 2.0 * side), R = V(-2.2, -0.1, 0.3 * side);
   const tips = [V(-0.5, 1.15, 4 * side), V(-1.7, 0.85, 4.1 * side), V(-2.8, 0.45, 3.4 * side), V(-3.3, 0.05, 2.2 * side)];
-  const poly = [tips[0]];
-  for (let i = 1; i < tips.length; i++) poly.push(tips[i - 1].clone().add(tips[i]).multiplyScalar(0.5).lerp(Wr, 0.22), tips[i]);
-  poly.push(tips[3].clone().add(R).multiplyScalar(0.5).lerp(Wr, 0.2), R, S);
-  const pos = [];
-  for (let i = 0; i < poly.length - 1; i++) for (const p of [Wr, poly[i], poly[i + 1]]) pos.push(p.x, p.y, p.z);
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  const edge = [tips[0]];
+  const run = (a, b, pull, steps) => { const c = a.clone().add(b).multiplyScalar(0.5).lerp(Wr, pull); for (let k = 1; k <= steps; k++) edge.push(bez(a, c, b, k / steps)); };
+  for (let i = 1; i < 4; i++) run(tips[i - 1], tips[i], 0.3, 10);
+  run(tips[3], R, 0.28, 10); run(R, S, 0.12, 8);
+  const rings = [0.25, 0.5, 0.75, 1], pos = [Wr.x, Wr.y, Wr.z], idx = [], E = edge.length;
+  for (const f of rings) for (const P of edge) {
+    const q = Wr.clone().lerp(P, f); q.y -= Math.sin(Math.PI * f) * 0.08 * Wr.distanceTo(P);
+    pos.push(q.x, q.y, q.z);
+  }
+  for (let j = 0; j < E - 1; j++) idx.push(0, 1 + j, 2 + j);
+  for (let r = 0; r < rings.length - 1; r++) for (let j = 0; j < E - 1; j++) {
+    const a = 1 + r * E + j, b = a + E; idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
   mesh(geo, M.mem, null, piv);
-  limb(S, Wr, 0.1, M.dark, piv);
-  for (const t of tips) limb(Wr, t, 0.045, M.dark, piv);
+  limb(S, Wr, 0.085, M.dark, piv);
+  for (const t of tips) limb(Wr, t, 0.035, M.dark, piv);
   const claw = mesh(cone, M.horn, Wr, piv, [0.06, 0.3, 0.06]); claw.rotation.z = -0.6;
   return piv;
 }
@@ -203,23 +255,33 @@ const wings = [makeWing(1), makeWing(-1)];
 
 // ---------- world ----------
 const sun = new THREE.DirectionalLight(0xc9d2ff, 1.1); sun.position.set(-8, 14, 8);
-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
 Object.assign(sun.shadow.camera, {left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 40});
-scene.add(sun, new THREE.HemisphereLight(0x4a4a9a, 0x1a0a14, 0.4));
-const rock = mesh(new THREE.DodecahedronGeometry(1, 1), M.rock, V(0.2, -0.55, 0), scene, [4.4, 0.92, 3.3]);
+const rim = new THREE.DirectionalLight(0xff9a6a, 0.35); rim.position.set(6, 3, -8);
+scene.add(sun, rim, new THREE.HemisphereLight(0x4a4a9a, 0x1a0a14, 0.45));
+function lump(geo, amp, sv) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = 1 + amp * (Math.sin(x * 3.1 + sv) * Math.sin(y * 2.7 + sv * 2) * Math.sin(z * 3.3 + sv) + 0.4 * Math.sin(x * 6 + z * 5 + sv));
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+const rock = mesh(lump(new THREE.SphereGeometry(1, 64, 32), 0.1, 1), M.rock, V(0.2, -0.55, 0), scene, [4.4, 0.92, 3.3]);
 rock.receiveShadow = true;
-const ground = mesh(new THREE.CircleGeometry(80, 48), mat(0x0c0916, {roughness: 1}), V(0, -0.4, 0), scene);
+const ground = mesh(new THREE.CircleGeometry(80, 64), mk(0x0c0916, {roughness: 1}), V(0, -0.4, 0), scene);
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
 let sd = 3; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
 for (let i = 0; i < 6; i++) {
   const a = rnd() * 6.28, d = 4.5 + rnd() * 2.5;
-  const b = mesh(new THREE.DodecahedronGeometry(1, 0), M.rock, V(Math.cos(a) * d, -0.2, Math.sin(a) * d), scene, [0.6 + rnd(), 0.4 + rnd() * 0.6, 0.6 + rnd()]);
+  const b = mesh(lump(new THREE.SphereGeometry(1, 32, 16), 0.18, i), M.rock, V(Math.cos(a) * d, -0.2, Math.sin(a) * d), scene, [0.6 + rnd(), 0.4 + rnd() * 0.6, 0.6 + rnd()]);
   b.rotation.y = rnd() * 3; b.receiveShadow = b.castShadow = true;
 }
-const mtn = mat(0x171029, {roughness: 1});
+const mtn = mk(0x171029, {roughness: 1});
 for (let i = 0; i < 22; i++) {
   const a = i / 22 * 6.28 + rnd() * 0.2, d = 38 + rnd() * 14, h = 7 + rnd() * 12;
-  mesh(new THREE.ConeGeometry(5 + rnd() * 6, h, 5), mtn, V(Math.cos(a) * d, h / 2 - 0.5, Math.sin(a) * d), scene).rotation.y = rnd() * 3;
+  mesh(lump(new THREE.ConeGeometry(5 + rnd() * 6, h, 40, 8), 0.05, i), mtn, V(Math.cos(a) * d, h / 2 - 0.5, Math.sin(a) * d), scene).rotation.y = rnd() * 3;
 }
 dragon.traverse(o => { if (o.isMesh) o.castShadow = true; });
 
@@ -229,7 +291,7 @@ rg.addColorStop(0, '#fff'); rg.addColorStop(0.35, 'rgba(255,255,255,.6)'); rg.ad
 g2.fillStyle = rg; g2.fillRect(0, 0, 64, 64);
 const dot = new THREE.CanvasTexture(cvs);
 
-const moon = mesh(new THREE.SphereGeometry(4, 32, 16), new THREE.MeshBasicMaterial({color: 0xf6ead0, fog: false}), V(-40, 30, -60), scene);
+const moon = mesh(new THREE.SphereGeometry(4, 48, 24), new THREE.MeshBasicMaterial({color: 0xf6ead0, fog: false}), V(-40, 30, -60), scene);
 const halo = new THREE.Sprite(new THREE.SpriteMaterial({map: dot, color: 0xffe6be, opacity: 0.45, fog: false, depthWrite: false}));
 halo.position.copy(moon.position); halo.scale.setScalar(34); scene.add(halo);
 
@@ -278,21 +340,21 @@ renderer.setAnimationLoop(() => {
   wings.forEach((w, k) => { const s = k ? -1 : 1; w.rotation.x = -s * (0.25 + 0.7 * Math.sin(t * 2.3)); w.rotation.y = s * 0.15 * Math.sin(t * 2.3 + 1); });
 
   const w1 = Math.sin(t * 1.3) * 1.1, w2 = Math.sin(t * 1.3 - 1.2) * 1.5;
-  const tp = Array.from({length: 32}, (_, i) => cub(V(-1.4, 1.9, 0), V(-2.8, 1.1, 0.2 * w1), V(-4.0, 0.45, w1), V(-5.3, 0.9 + Math.sin(t * 1.7) * 0.3, w2), i / 31));
-  place(tail, tp, 1);
-  tip.position.copy(tp[31]); tip.quaternion.setFromUnitVectors(UP, tp[31].clone().sub(tp[29]).normalize());
+  const tp = Array.from({length: 50}, (_, i) => cub(V(-1.4, 1.9, 0), V(-2.8, 1.1, 0.2 * w1), V(-4.0, 0.45, w1), V(-5.3, 0.9 + Math.sin(t * 1.7) * 0.3, w2), i / 49));
+  tail.update(tp, tailR, COL.hide, COL.belly); placeSpikes(tailSpikes, tp, 4, tailR, 1);
+  tip.position.copy(tp[49]); tip.quaternion.setFromUnitVectors(UP, tp[49].clone().sub(tp[46]).normalize());
 
   NECKS.forEach((n, i) => {
     const r = env(i), ph = n.ph;
     const hp = n.h.clone().add(V(Math.sin(t * 0.9 + ph) * 0.35 - r * 0.35, Math.sin(t * 1.3 + ph) * 0.3, Math.sin(t * 0.7 + ph) * 0.4));
     const pts = [];
-    for (let k = 0; k < 22; k++) {
-      const s = k / 21, w = Math.sin(Math.PI * s);
+    for (let k = 0; k < 40; k++) {
+      const s = k / 39, w = Math.sin(Math.PI * s);
       pts.push(bez(n.b, n.c, hp, s).add(V(0, w * Math.sin(s * 6 - t * 2.4 + ph) * 0.22, w * Math.cos(s * 5 - t * 2 + ph) * 0.18)));
     }
-    place(n.segs, pts, -1);
-    const h = n.head, end = pts[21];
-    dir.copy(end).sub(pts[19]).normalize().multiplyScalar(0.45).add(look.copy(n.face).normalize().multiplyScalar(0.55));
+    n.tube.update(pts, neckR, COL.hide, COL.belly); placeSpikes(n.spikes, pts, 4, neckR, -1);
+    const h = n.head, end = pts[39];
+    dir.copy(end).sub(pts[36]).normalize().multiplyScalar(0.45).add(look.copy(n.face).normalize().multiplyScalar(0.55));
     dir.y += Math.sin(t * 1.7 + ph) * 0.08 - r * 0.12; dir.normalize();
     h.g.position.copy(end).addScaledVector(dir, 0.12);
     h.g.lookAt(look.copy(h.g.position).add(dir));
