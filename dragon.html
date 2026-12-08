@@ -29,7 +29,13 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
 #pad button{width:60px;height:60px;min-height:0;padding:0;border-radius:16px;background:#ffffff1c;border:1px solid #ffffff45;box-shadow:none;display:grid;place-items:center;touch-action:none;backdrop-filter:blur(6px)}
 #pad button:active{background:#ff8a3a55}
 #pad svg path{fill:none;stroke:#fff3dc;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+#hud{position:fixed;left:max(4vw,16px);bottom:max(4vw,16px);width:min(260px,36vw);pointer-events:none}
+#map{display:block;width:100%;height:auto;border-radius:12px;border:1px solid #ffffff30;box-shadow:0 6px 24px #0008}
+#score{margin:8px 0 0;font:600 15px/1.3 Cinzel,Georgia,serif;text-shadow:0 1px 8px #000;opacity:1}
+#toast{position:fixed;left:50%;top:24%;transform:translateX(-50%);margin:0;font:700 clamp(20px,3vw,30px)/1.2 Cinzel,Georgia,serif;color:#ffcf8a;text-shadow:0 2px 18px #000;opacity:0;transition:opacity .5s;pointer-events:none;text-align:center;white-space:nowrap}
+#toast.show{opacity:1}
 @media (pointer:coarse){#pad{display:grid}#hint{display:none}}
+@media (max-width:600px){#score{font-size:13px}}
 </style>
 </head>
 <body>
@@ -40,6 +46,8 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
   <button id="roar" type="button">Breathe fire</button>
   <p id="hint">Arrow keys or WASD to walk · Shift to run · Space to breathe fire · drag to look around · scroll to zoom</p>
 </header>
+<div id="hud"><canvas id="map" width="520" height="190" aria-label="Map of the valley"></canvas><p id="score" aria-live="polite">Torched 0</p></div>
+<p id="toast" aria-live="polite"></p>
 <div id="pad" aria-label="Movement controls">
   <button type="button" data-k="f" aria-label="Walk forward" style="grid-area:1/2"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
   <button type="button" data-k="l" aria-label="Turn left" style="grid-area:2/1"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(-90deg)"><path d="M6 15l6-6 6 6"/></svg></button>
@@ -61,7 +69,7 @@ const status = document.getElementById('status');
 if (!window.THREE || !THREE.OrbitControls) {
   status.textContent = 'The 3D engine could not load. Check your connection and reload.';
 } else {
-status.textContent = matchMedia('(pointer:coarse)').matches ? 'Steer it with the pad below. Tap the dragon, or the button, to make all three heads roar.' : 'Click the scene, then steer it with the arrow keys. Its three heads take turns breathing fire.';
+status.textContent = matchMedia('(pointer:coarse)').matches ? 'Roam the valley with the pad below and hunt the sheep and deer. Tap the button to breathe fire.' : 'Click the scene, then roam the valley with the arrow keys. Hunt down the sheep and deer and set them alight.';
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cv = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true, powerPreference: 'high-performance'});
@@ -70,7 +78,7 @@ renderer.setPixelRatio(PR);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const FOGC = new THREE.Color(0.009, 0.008, 0.02);
-scene.background = FOGC; scene.fog = new THREE.FogExp2(FOGC, 0.03);
+scene.background = FOGC; scene.fog = new THREE.FogExp2(FOGC, 0.0135);
 const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 400);
 const target = new THREE.Vector3(0.6, 2.5, 0);
 const controls = new THREE.OrbitControls(camera, cv);
@@ -156,6 +164,9 @@ const scaleRough = dataTex(SZ, d => { for (let k = 0; k < SZ * SZ; k++) { const 
 const RS = 256, rh = new Float32Array(RS * RS);
 for (let y = 0; y < RS; y++) for (let x = 0; x < RS; x++) rh[y * RS + x] = fbm(x / RS * 8, y / RS * 8, 6, 8) + 0.35 * (1 - Math.abs(2 * fbm(x / RS * 4 + 9, y / RS * 4, 4, 4) - 1)) ** 6;
 const rockNormal = normalFrom(rh, RS, 9);
+const WN = 256, wHt = new Float32Array(WN * WN);
+for (let y = 0; y < WN; y++) for (let x = 0; x < WN; x++) wHt[y * WN + x] = fbm(x / WN * 6, y / WN * 6, 5, 6);
+const waterNormal = normalFrom(wHt, WN, 5);
 const rockAlbedo = dataTex(RS, d => { for (let k = 0; k < RS * RS; k++) { const v = (0.45 + 0.6 * rh[k]) * 255; d[k * 4] = v; d[k * 4 + 1] = v * 0.97; d[k * 4 + 2] = Math.min(255, v * 1.02); d[k * 4 + 3] = 255; } }, true);
 // Wing membrane: mottled skin with radiating veins
 const WS = 512, wh = new Float32Array(WS * WS);
@@ -428,47 +439,96 @@ const sky = mesh(new THREE.SphereGeometry(200, 64, 32), skyMat, null, scene);
 const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(sky.geometry, skyMat));
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(envScene, 0.02, 0.1, 500).texture;
 
-// ---------- terrain: crag, rubble field and snow-capped ridges ----------
-const boulders = [];
-function terrainH(x, z) {
-  const d = Math.hypot(x, z);
-  let h = -1.0 + 1.5 * fbm(x * 0.07 + 50, z * 0.07 + 50, 5) + 0.4 * fbm(x * 0.5, z * 0.5, 3) - 0.2;
-  const m = smooth(clamp((d - 24) / 36)), rn = fbm(x * 0.022 + 10, z * 0.022, 6), ridged = 1 - Math.abs(2 * rn - 1);
-  h += m * (ridged ** 2.4 * 40 + rn * 8);
-  const e = d + (fbm(x * 0.4 + 3, z * 0.4, 3) - 0.5) * 1.8;
-  const crag = 0.27 + 0.05 * fbm(x * 1.5, z * 1.5, 3) - (e > 3.7 ? (e - 3.7) ** 1.35 * 0.6 : 0);
-  return Math.max(h, crag);
-}
-{
-  const N = 300, tg = new THREE.PlaneGeometry(2, 2, N, N); tg.rotateX(-Math.PI / 2);
-  const p = tg.attributes.position, uv = tg.attributes.uv, wv = t => 130 * t * (0.1 + 0.9 * t * t);
-  for (let i = 0; i < p.count; i++) {
-    const x = wv(p.getX(i)), z = wv(p.getZ(i)); p.setXYZ(i, x, terrainH(x, z), z); uv.setXY(i, x / 2.5, z / 2.5);
+// ---------- the valley: winding floor, river, pine forest, boulders, mountain walls ----------
+const boulders = [], trees = [], START = V(0, 0, -4), VALLEY_X = 160;
+const zc = x => 16 * Math.sin(x * 0.018) + 6 * Math.sin(x * 0.047 + 1);
+const halfW = x => 26 + 8 * Math.sin(x * 0.031 + 2);
+function terrainH(x, z, dry) {
+  const dz = z - zc(x), w = halfW(x), adz = Math.abs(dz);
+  let h = 0.9 * fbm(x * 0.05 + 50, z * 0.05 + 50, 4) - 0.45 + 0.25 * fbm(x * 0.3, z * 0.3, 3) + (adz / w) ** 2 * 2;
+  if (!dry) h -= 1.15 * Math.exp(-((dz / 2.6) ** 2));
+  const rn = fbm(x * 0.02 + 10, z * 0.02, 6), ridged = (1 - Math.abs(2 * rn - 1)) ** 2.2;
+  const m = Math.max(smooth(clamp((adz - w * 0.8) / (w * 0.9))), smooth(clamp((Math.abs(x) - VALLEY_X - 8) / 40)));
+  h += m * (ridged * 55 + rn * 20 + 4);
+  const d = Math.hypot(x - START.x, z - START.z);
+  if (d < 10) {
+    const e = d + (fbm(x * 0.4 + 3, z * 0.4, 3) - 0.5) * 1.8;
+    h = Math.max(h, 0.6 + 0.05 * fbm(x * 1.5, z * 1.5, 3) - (e > 3.7 ? (e - 3.7) ** 1.35 * 0.6 : 0));
   }
+  return h;
+}
+let sd = 5; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+{
+  const TX = 210, TZ = 130, tg = new THREE.PlaneGeometry(TX * 2, TZ * 2, 336, 208); tg.rotateX(-Math.PI / 2);
+  const p = tg.attributes.position, uv = tg.attributes.uv;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, terrainH(x, z)); uv.setXY(i, x / 2.5, z / 2.5); }
   tg.computeVertexNormals();
   const nr = tg.attributes.normal, cols = new Float32Array(p.count * 3), c = new THREE.Color();
-  const rockA = lin(0x4a4452), rockB = lin(0x24202c), snow = lin(0xb8bfd6), low = lin(0x1a1720);
+  const rockA = lin(0x4a4452), rockB = lin(0x24202c), snow = lin(0xb8bfd6), meadow = lin(0x262e1d), mud = lin(0x1c1712);
   for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i), ny = nr.getY(i);
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), ny = nr.getY(i);
     c.copy(rockB).lerp(rockA, smooth(clamp((ny - 0.55) / 0.4)));
-    if (y < 0) c.lerp(low, clamp(-y));
-    c.lerp(snow, smooth(clamp((y - 16) / 6)) * smooth(clamp((ny - 0.45) / 0.3)));
+    c.lerp(meadow, smooth(clamp((ny - 0.86) / 0.1)) * (1 - smooth(clamp((y - 3) / 4))) * (Math.hypot(x - START.x, z - START.z) > 5 ? 1 : 0));
+    c.lerp(mud, Math.exp(-(((z - zc(x)) / 3.4) ** 2)) * 0.8);
+    c.lerp(snow, smooth(clamp((y - 26) / 8)) * smooth(clamp((ny - 0.45) / 0.3)));
     cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
   }
   tg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   const tm = new THREE.MeshStandardMaterial({vertexColors: true, map: rockAlbedo, normalMap: rockNormal, normalScale: new THREE.Vector2(1.4, 1.4), roughness: 0.93, envMapIntensity: 0.5});
   mesh(tg, tm, null, scene).receiveShadow = true;
-  let sd = 5; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+
+  // river
+  const wpos = [], wuv = [], widx = [], NWX = 420;
+  for (let i = 0; i <= NWX; i++) {
+    const x = -TX + i * 2 * TX / NWX, wy = terrainH(x, zc(x), true) - 0.55;
+    for (let j = 0; j <= 4; j++) { const z = zc(x) + (j / 4 * 2 - 1) * 3.4; wpos.push(x, wy, z); wuv.push(x / 8, z / 8); }
+  }
+  for (let i = 0; i < NWX; i++) for (let j = 0; j < 4; j++) { const a = i * 5 + j, b = a + 5; widx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wpos, 3)); wg.setAttribute('uv', new THREE.Float32BufferAttribute(wuv, 2));
+  wg.setIndex(widx); wg.computeVertexNormals();
+  mesh(wg, new THREE.MeshStandardMaterial({color: lin(0x0b1622), roughness: 0.06, metalness: 0.2, normalMap: waterNormal, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 2.5, transparent: true, opacity: 0.9, side: THREE.DoubleSide}), null, scene).receiveShadow = true;
+
+  // pine forest: one tiered lathe shape, instanced
+  const prof = [[0, 0], [0.09, 0], [0.08, 0.17], [0.55, 0.19], [0.13, 0.4], [0.44, 0.39], [0.1, 0.6], [0.32, 0.59], [0.06, 0.78], [0.19, 0.77], [0, 1]].map(([r, y]) => new THREE.Vector2(r, y));
+  const tgeo = new THREE.LatheGeometry(prof, 10), tp = tgeo.attributes.position, tc = new Float32Array(tp.count * 3);
+  const bark = lin(0x3a2a1c), needle = lin(0x1d2c1b), needleHi = lin(0x2c3f27);
+  for (let i = 0; i < tp.count; i++) { const y = tp.getY(i); c.copy(y < 0.175 ? bark : needle.clone().lerp(needleHi, (y * 7) % 1)); tc[i * 3] = c.r; tc[i * 3 + 1] = c.g; tc[i * 3 + 2] = c.b; }
+  tgeo.setAttribute('color', new THREE.BufferAttribute(tc, 3));
+  const tpos = [];
+  for (let k = 0; k < 6000 && tpos.length < 560; k++) {
+    const x = (rnd() * 2 - 1) * 178, side = rnd() < 0.5 ? -1 : 1, w = halfW(x), z = zc(x) + side * (5.5 + rnd() ** 0.8 * w * 1.35);
+    if (Math.hypot(x - START.x, z - START.z) < 16 || fbm(x * 0.04 + 7, z * 0.04, 3) < 0.45) continue;
+    const y = terrainH(x, z); if (y > 20) continue;
+    tpos.push([x, y, z, 4 + rnd() * 5.5]);
+  }
+  const fm = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.9, normalMap: rockNormal, normalScale: new THREE.Vector2(2, 2)});
+  // trees close to the camera dissolve so they never hide the dragon
+  fm.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'varying vec3 vWP;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\nfloat dcam = distance(vWP, cameraPosition);\nif (dcam < 9.0 && fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) > (dcam - 4.0) / 5.0) discard;');
+  };
+  const forest = new THREE.InstancedMesh(tgeo, fm, tpos.length);
+  const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), tint = new THREE.Color();
+  tpos.forEach(([x, y, z, h], i) => {
+    mtx.compose(V(x, y - 0.3, z), q.setFromAxisAngle(UP, rnd() * 6.28), V(h * 0.6, h, h * 0.6)); forest.setMatrixAt(i, mtx);
+    forest.setColorAt(i, tint.setScalar(0.75 + rnd() * 0.5)); trees.push({x, z, r: 0.55 + h * 0.05});
+  });
+  forest.castShadow = forest.receiveShadow = true; scene.add(forest);
+
+  // boulders: a ring on the starting crag, more scattered down the valley
   const bm = new THREE.MeshStandardMaterial({color: lin(0x3a3442), map: rockAlbedo, normalMap: rockNormal, roughness: 0.92});
-  for (let i = 0; i < 16; i++) {
-    const a = rnd() * 6.28, d = 4.2 + rnd() * 7, x = Math.cos(a) * d, z = Math.sin(a) * d;
-    const g = new THREE.IcosahedronGeometry(1, 5), q = g.attributes.position;
-    for (let k = 0; k < q.count; k++) { const vx = q.getX(k), vy = q.getY(k), vz = q.getZ(k), f = 1 + 0.28 * (fbm(vx * 1.4 + i * 7, vz * 1.4 + vy, 4) - 0.5) + 0.12 * Math.abs(vy); q.setXYZ(k, vx * f, vy * f * 0.8, vz * f); }
+  for (let i = 0; i < 52; i++) {
+    let x, z;
+    if (i < 10) { const a = rnd() * 6.28, d = 4.4 + rnd() * 6; x = START.x + Math.cos(a) * d; z = START.z + Math.sin(a) * d; }
+    else { x = (rnd() * 2 - 1) * 158; const off = (rnd() * 2 - 1) * halfW(x) * 0.85; if (Math.abs(off) < 4.5) continue; z = zc(x) + off; }
+    const g = new THREE.IcosahedronGeometry(1, 4), qq = g.attributes.position;
+    for (let k = 0; k < qq.count; k++) { const vx = qq.getX(k), vy = qq.getY(k), vz = qq.getZ(k), f = 1 + 0.28 * (fbm(vx * 1.4 + i * 7, vz * 1.4 + vy, 4) - 0.5) + 0.12 * Math.abs(vy); qq.setXYZ(k, vx * f, vy * f * 0.8, vz * f); }
     g.computeVertexNormals();
-    const s = 0.3 + rnd() * 0.9, b = mesh(g, bm, V(x, terrainH(x, z) + s * 0.2, z), scene, [s * (1 + rnd()), s * (0.6 + rnd() * 0.5), s * (1 + rnd())]);
-    b.rotation.y = rnd() * 6; b.castShadow = b.receiveShadow = true; boulders.push({x, z, r: s * 1.3});
+    const sc = (i < 10 ? 0.3 + rnd() * 0.9 : 0.5 + rnd() * 1.6), bb = mesh(g, bm, V(x, terrainH(x, z) + sc * 0.2, z), scene, [sc * (1 + rnd()), sc * (0.6 + rnd() * 0.5), sc * (1 + rnd())]);
+    bb.rotation.y = rnd() * 6; bb.castShadow = bb.receiveShadow = true; boulders.push({x, z, r: sc * 1.3});
   }
 }
+dragon.position.copy(START);
 
 // ---------- lights ----------
 const moonLight = new THREE.DirectionalLight(lin(0xb4c2ff), 1.5);
@@ -497,13 +557,186 @@ function Particles(N, blending) {
     spawn(p, v, ttl) { const i = this.next++ % N; pos.set([p.x, p.y, p.z], i * 3); this.vel.set([v.x, v.y, v.z], i * 3); this.life[i] = 0; this.ttl[i] = ttl; return i; },
     flush() { for (const a of ['position', 'aColor', 'aSize', 'aAlpha']) geo.attributes[a].needsUpdate = true; }};
 }
-const fire = Particles(2600, THREE.AdditiveBlending), smoke = Particles(900, THREE.NormalBlending), embers = Particles(240, THREE.AdditiveBlending);
+const fire = Particles(4200, THREE.AdditiveBlending), smoke = Particles(900, THREE.NormalBlending), embers = Particles(240, THREE.AdditiveBlending);
 for (let i = 0; i < embers.N; i++) { embers.spawn(V((Math.random() - 0.5) * 20, Math.random() * 8, (Math.random() - 0.5) * 20), V(0, 0.3 + Math.random() * 0.4, 0), 6 + Math.random() * 6); embers.life[i] = Math.random(); }
 const mistMat = new THREE.SpriteMaterial({map: puffTex, color: lin(0x4a4470), transparent: true, opacity: 0.07, depthWrite: false});
-const mists = Array.from({length: 14}, (_, i) => {
-  const s = new THREE.Sprite(mistMat), a = i / 14 * 6.28, d = 7 + (i % 4) * 4;
-  s.position.set(Math.cos(a) * d, 0.2 + (i % 3) * 0.5, Math.sin(a) * d); s.scale.set(16, 5, 1); scene.add(s); return s;
+const mists = Array.from({length: 46}, (_, i) => {
+  const s = new THREE.Sprite(mistMat), x = (hash2(i, 3) * 2 - 1) * 165, z = zc(x) + (hash2(i, 7) - 0.5) * 34;
+  s.position.set(x, terrainH(x, z, true) + 0.6 + hash2(i, 9), z); s.scale.set(18, 5, 1); scene.add(s); return s;
 });
+
+// ---------- animals: sheep and deer that graze, flee, and burn ----------
+const aBall = new THREE.SphereGeometry(1, 24, 16), legS = new THREE.CapsuleGeometry(0.05, 0.42, 4, 8), legD = new THREE.CapsuleGeometry(0.04, 0.86, 4, 8);
+const CHAR = lin(0x0b0908), EMBER = lin(0xff4a10), eyeMat = new THREE.MeshPhysicalMaterial({color: 0x050505, roughness: 0.1, clearcoat: 1});
+const animals = [];
+let torched = 0;
+function amat(hex, rough) { const m = new THREE.MeshStandardMaterial({color: lin(hex), roughness: rough, normalMap: rockNormal, normalScale: new THREE.Vector2(0.7, 0.7), emissive: EMBER, emissiveIntensity: 0}); m.userData.base = m.color.clone(); return m; }
+function stick(a, b, r, m, parent) {
+  const d = b.clone().sub(a), o = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.6, r, d.length(), 6), m);
+  o.position.copy(a).add(b).multiplyScalar(0.5); o.quaternion.setFromUnitVectors(UP, d.normalize()); parent.add(o); return o;
+}
+function legsAt(g, spots, y, geo, m, cy) {
+  return spots.map(([lx, lz]) => { const piv = new THREE.Group(); piv.position.set(lx, y, lz); g.add(piv); mesh(geo, m, V(0, cy, 0), piv); return piv; });
+}
+function makeSheep() {
+  const g = new THREE.Group(), wool = amat(0xcfc8b6, 1), face = amat(0x2a231e, 0.8);
+  mesh(aBall, wool, V(0, 0.8, 0), g, [0.6, 0.42, 0.42]);
+  for (let k = 0; k < 10; k++) { const a = k / 10 * 6.28; mesh(aBall, wool, V(Math.cos(a) * 0.36, 0.9 + Math.sin(a * 3) * 0.08, Math.sin(a) * 0.26), g, [0.27, 0.25, 0.25]); }
+  mesh(aBall, wool, V(-0.58, 0.85, 0), g, [0.1, 0.1, 0.1]);
+  const head = new THREE.Group(); head.position.set(0.55, 0.95, 0); g.add(head);
+  mesh(aBall, face, V(0.18, -0.06, 0), head, [0.22, 0.14, 0.13]);
+  mesh(aBall, wool, V(0.03, 0.06, 0), head, [0.15, 0.13, 0.16]);
+  for (const z of [-1, 1]) {
+    mesh(aBall, face, V(0.05, 0.02, z * 0.17), head, [0.1, 0.03, 0.06]).rotation.x = z * 0.5;
+    mesh(aBall, eyeMat, V(0.24, 0.01, z * 0.1), head, [0.022, 0.022, 0.022]);
+  }
+  return {g, head, mats: [wool, face], legs: legsAt(g, [[0.35, 0.2], [0.35, -0.2], [-0.35, 0.2], [-0.35, -0.2]], 0.56, legS, face, -0.27)};
+}
+const DEER = {top: lin(0x5a3a22), side: lin(0x7a5434), belly: lin(0xd8c8ae)};
+const deerCol = (s, ca, o) => o.copy(DEER.side).lerp(DEER.top, clamp((ca - 0.3) / 0.7)).lerp(DEER.belly, clamp((-ca - 0.35) / 0.4));
+const DB = profile(22, [[0, 0.17], [0.15, 0.24], [0.5, 0.22], [0.82, 0.25], [1, 0.2]], [[0, 0.22], [0.15, 0.3], [0.5, 0.25], [0.82, 0.33], [1, 0.27]], 0.12, 0.16);
+const DN = profile(14, [[0, 0.15], [1, 0.08]], [[0, 0.24], [1, 0.1]], 0, 0.1);
+const DH = profile(14, [[0, 0.09], [0.45, 0.085], [1, 0.045]], [[0, 0.11], [0.45, 0.08], [1, 0.05]], 0.25, 0.2);
+function makeDeer(buck) {
+  const g = new THREE.Group(), skin = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.85, normalMap: rockNormal, normalScale: new THREE.Vector2(0.4, 0.4), emissive: EMBER, emissiveIntensity: 0});
+  skin.userData.base = skin.color.clone();
+  const pale = amat(0xcbb79a, 0.7), dark = amat(0x221810, 0.6);
+  staticLoft(curve([V(-0.78, 1.22, 0), V(-0.3, 1.2, 0), V(0.2, 1.15, 0), V(0.62, 1.27, 0)], 22), DB.RX, DB.RY, skin, deerCol, g, 2, 1, 18);
+  staticLoft(curve([V(0.42, 1.28, 0), V(0.7, 1.6, 0), V(0.9, 1.86, 0)], 14), DN.RX, DN.RY, skin, deerCol, g, 1, 1, 14);
+  mesh(aBall, pale, V(-0.76, 1.3, 0), g, [0.06, 0.11, 0.07]);
+  const head = new THREE.Group(); head.position.set(0.92, 1.88, 0); g.add(head);
+  staticLoft(curve([V(-0.08, 0.02, 0), V(0.14, 0, 0), V(0.4, -0.06, 0)], 14), DH.RX, DH.RY, skin, deerCol, head, 1, 1, 14);
+  mesh(aBall, dark, V(0.41, -0.06, 0), head, [0.03, 0.028, 0.035]);
+  for (const z of [-1, 1]) {
+    mesh(aBall, skin, V(-0.02, 0.1, z * 0.1), head, [0.1, 0.03, 0.05]).rotation.set(z * 0.6, 0, 0.45);
+    mesh(aBall, eyeMat, V(0.12, 0.04, z * 0.075), head, [0.022, 0.022, 0.022]);
+    if (buck) {
+      const b0 = V(0.0, 0.08, z * 0.05), b1 = V(-0.08, 0.42, z * 0.2), b2 = V(0.02, 0.72, z * 0.26);
+      stick(b0, b1, 0.022, pale, head); stick(b1, b2, 0.017, pale, head);
+      stick(b1.clone().lerp(b0, 0.3), V(0.16, 0.42, z * 0.16), 0.012, pale, head); stick(b1, V(0.12, 0.66, z * 0.18), 0.011, pale, head);
+    }
+  }
+  const legs = [[0.45, 0.13], [0.45, -0.13], [-0.5, 0.13], [-0.5, -0.13]].map(([lx, lz], k) => {
+    const piv = new THREE.Group(); piv.position.set(lx, 1.08, lz); g.add(piv);
+    const back = k > 1, knee = V(back ? -0.12 : 0.03, -0.45, 0), foot = V(0, -1.02, 0);
+    staticLoft(curve([V(0, 0.05, 0), knee.clone().multiplyScalar(0.5).add(V(0, 0.05, 0)), knee, foot], 12),
+      profile(12, [[0, back ? 0.13 : 0.1], [0.35, 0.05], [1, 0.03]], [[0, back ? 0.17 : 0.12], [0.35, 0.06], [1, 0.035]], 0, 0.05).RX,
+      profile(12, [[0, back ? 0.13 : 0.1], [0.35, 0.05], [1, 0.03]], [[0, back ? 0.17 : 0.12], [0.35, 0.06], [1, 0.035]], 0, 0.05).RY, skin, deerCol, piv, 1, 1, 10);
+    mesh(aBall, dark, V(0.02, -1.03, 0), piv, [0.045, 0.03, 0.035]);
+    return piv;
+  });
+  return {g, head, mats: [skin, pale, dark], legs};
+}
+function addAnimal(kind, x, z) {
+  const A = kind === 'sheep' ? makeSheep() : makeDeer(Math.random() < 0.45);
+  A.g.rotation.order = 'YXZ'; scene.add(A.g); A.g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  Object.assign(A, {kind, h: Math.random() * 6.28, speed: 0, vgoal: 0, state: 'wander', t: Math.random() * 3, phase: Math.random() * 6, burn: 0, dead: 0, light: null,
+    home: V(x, 0, z), r: kind === 'sheep' ? 0.8 : 0.9, cy: kind === 'sheep' ? 0.85 : 1.25, walk: kind === 'sheep' ? 0.6 : 0.9, run: kind === 'sheep' ? 3.4 : 5.0});
+  A.goal = A.h; A.g.position.set(x, terrainH(x, z), z); animals.push(A);
+}
+[['sheep', 24, 7, 6], ['deer', -20, -9, 4], ['sheep', -52, 9, 6], ['deer', 62, -11, 4], ['sheep', 98, 6, 6], ['deer', -105, 8, 4], ['sheep', -140, -6, 5], ['deer', 135, 10, 3]].forEach(([kind, hx, off, n]) => {
+  for (let k = 0; k < n; k++) { const x = hx + (Math.random() - 0.5) * 7; addAnimal(kind, x, zc(x) + off + (Math.random() - 0.5) * 6); }
+});
+const burnLights = Array.from({length: 3}, () => { const l = new THREE.PointLight(0xff6a20, 0, 11, 2); scene.add(l); return l; });
+const toastEl = document.getElementById('toast'), scoreEl = document.getElementById('score');
+let toastTimer;
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800); }
+function ignite(a) { a.state = 'burning'; a.burn = 0; torched++; toast(a.kind === 'sheep' ? 'A sheep goes up in flames!' : 'A deer is ablaze!'); }
+function respawn(a) {
+  let x = 0;
+  for (let k = 0; k < 20; k++) { x = (Math.random() * 2 - 1) * 150; if (Math.abs(x - dragon.position.x) > 45) break; }
+  const z = zc(x) + (Math.random() - 0.5) * halfW(x);
+  Object.assign(a, {state: 'wander', burn: 0, dead: 0, t: 0, speed: 0, vgoal: 0}); a.home.set(x, 0, z);
+  a.g.position.set(x, terrainH(x, z), z); a.g.rotation.x = 0;
+  for (const m of a.mats) { m.color.copy(m.userData.base); m.emissiveIntensity = 0; }
+}
+const av = V();
+function updateAnimals(dt, t) {
+  const px = dragon.position.x, pz = dragon.position.z;
+  for (const a of animals) {
+    const P = a.g.position, dx = P.x - px, dz = P.z - pz, d = Math.hypot(dx, dz);
+    if (a.state === 'wander' || a.state === 'graze') {
+      if (d < (a.kind === 'sheep' ? 9 : 13)) a.state = 'flee';
+      else if ((a.t -= dt) <= 0) {
+        if (Math.random() < 0.45) { a.state = 'graze'; a.vgoal = 0; a.t = 2 + Math.random() * 4; }
+        else { a.state = 'wander'; const tx = a.home.x + (Math.random() - 0.5) * 24, tz = a.home.z + (Math.random() - 0.5) * 16; a.goal = Math.atan2(-(tz - P.z), tx - P.x); a.vgoal = a.walk; a.t = 3 + Math.random() * 4; }
+      }
+    }
+    if (a.state === 'flee') { a.goal = Math.atan2(-dz, dx) + Math.sin(t * 2 + a.home.x) * 0.45; a.vgoal = a.run; if (d > 26) { a.state = 'wander'; a.t = 0; a.home.set(P.x, 0, P.z); } }
+    if (a.state === 'burning') {
+      a.burn += dt; a.goal += (Math.random() - 0.5) * dt * 10; a.vgoal = a.run * 1.1;
+      for (let j = 0; j < Math.ceil(dt * 150); j++) fire.spawn(av.set(P.x + (Math.random() - 0.5) * 0.9, P.y + a.cy + (Math.random() - 0.3) * 0.5, P.z + (Math.random() - 0.5) * 0.9), V((Math.random() - 0.5) * 0.6, 1.3 + Math.random() * 1.5, (Math.random() - 0.5) * 0.6), 0.4 + Math.random() * 0.3);
+      if (Math.random() < dt * 8) smoke.spawn(av.set(P.x, P.y + a.cy + 0.8, P.z), V((Math.random() - 0.5) * 0.3, 1, (Math.random() - 0.5) * 0.3), 2.5);
+      if (a.burn > 4.5) { a.state = 'dead'; a.dead = 0; }
+    }
+    if (a.state === 'dead') {
+      a.dead += dt; a.vgoal = 0;
+      if (a.dead < 9 && Math.random() < dt * 10) smoke.spawn(av.set(P.x, P.y + 0.5, P.z), V((Math.random() - 0.5) * 0.3, 0.8, (Math.random() - 0.5) * 0.3), 2.8);
+      if (a.dead < 1.5) for (let j = 0; j < Math.ceil(dt * 60); j++) fire.spawn(av.set(P.x + (Math.random() - 0.5) * 0.8, P.y + 0.4, P.z + (Math.random() - 0.5) * 0.8), V(0, 1 + Math.random(), 0), 0.4);
+      a.g.rotation.x += (1.45 - a.g.rotation.x) * Math.min(1, dt * 5);
+      if (a.dead > 35 && d > 35) respawn(a);
+    }
+    // ignite when any live flame touches the body
+    if ((a.state !== 'burning' && a.state !== 'dead') && d < 25) {
+      const cx = P.x, cy = P.y + a.cy, cz = P.z, rr = (a.r + 0.45) ** 2;
+      for (let i = 0; i < fire.N; i++) {
+        if (fire.life[i] >= 0.9) continue;
+        const k = i * 3, ex = fire.pos[k] - cx, ey = fire.pos[k + 1] - cy, ez = fire.pos[k + 2] - cz;
+        if (ex * ex + ey * ey + ez * ez < rr) { ignite(a); break; }
+      }
+    }
+    // char and glow
+    if (a.state === 'burning' || a.state === 'dead') {
+      const k = a.state === 'burning' ? clamp(a.burn / 3.5) : 1, glow = a.state === 'burning' ? (0.4 + 0.5 * Math.random()) * Math.min(1, a.burn * 2) : Math.max(0, 0.6 - a.dead * 0.08);
+      for (const m of a.mats) { m.color.copy(m.userData.base).lerp(CHAR, k); m.emissiveIntensity = glow; }
+      if (!a.light && (a.state === 'burning' || a.dead < 2)) a.light = burnLights.find(l => !l.userData.owner) || null;
+      if (a.light) {
+        a.light.userData.owner = a; a.light.position.set(P.x, P.y + a.cy + 0.6, P.z);
+        a.light.intensity = (a.state === 'burning' ? 4 : Math.max(0, 4 * (1 - a.dead / 2))) * (0.8 + 0.4 * Math.random());
+        if (a.state === 'dead' && a.dead >= 2) { a.light.intensity = 0; a.light.userData.owner = null; a.light = null; }
+      }
+    }
+    // move, staying on the valley floor
+    a.h += wrapA(a.goal - a.h) * Math.min(1, dt * 3);
+    a.speed += (a.vgoal - a.speed) * Math.min(1, dt * 3);
+    let nx = P.x + Math.cos(a.h) * a.speed * dt, nz = P.z - Math.sin(a.h) * a.speed * dt;
+    const lim = halfW(nx) * 0.88, off = nz - zc(nx);
+    if (Math.abs(off) > lim) { nz = zc(nx) + Math.sign(off) * lim; a.goal = Math.sign(off) * Math.PI / 2; }
+    if (Math.abs(nx) > VALLEY_X) { nx = Math.sign(nx) * VALLEY_X; a.goal = nx > 0 ? Math.PI : 0; }
+    P.set(nx, terrainH(nx, nz) + (a.state === 'dead' ? Math.sin(a.g.rotation.x) * 0.3 : 0), nz);
+    a.g.rotation.y = a.h;
+    a.phase += a.speed * dt * 7;
+    const sw = Math.min(0.75, a.speed * 0.28);
+    a.legs.forEach((l, k) => { l.rotation.z = Math.sin(a.phase + (k === 1 || k === 2 ? Math.PI : 0)) * sw; });
+    a.head.rotation.z += ((a.state === 'graze' ? -0.9 : 0) - a.head.rotation.z) * Math.min(1, dt * 3);
+  }
+}
+
+// ---------- minimap ----------
+const mapC = document.getElementById('map'), mg = mapC.getContext('2d'), MW = mapC.width, MH = mapC.height;
+const mX = x => (x + 175) / 350 * MW, mZ = z => (z + 64) / 128 * MH;
+const mapBase = document.createElement('canvas'); mapBase.width = MW; mapBase.height = MH;
+{
+  const g = mapBase.getContext('2d');
+  g.fillStyle = 'rgba(12,10,22,.82)'; g.fillRect(0, 0, MW, MH);
+  g.beginPath();
+  for (let x = -VALLEY_X; x <= VALLEY_X; x += 4) g.lineTo(mX(x), mZ(zc(x) - halfW(x) * 0.92));
+  for (let x = VALLEY_X; x >= -VALLEY_X; x -= 4) g.lineTo(mX(x), mZ(zc(x) + halfW(x) * 0.92));
+  g.closePath(); g.fillStyle = 'rgba(52,62,40,.75)'; g.fill();
+  g.fillStyle = 'rgba(16,30,18,.9)'; for (const t of trees) { g.beginPath(); g.arc(mX(t.x), mZ(t.z), 2.2, 0, 7); g.fill(); }
+  g.beginPath(); for (let x = -175; x <= 175; x += 3) g.lineTo(mX(x), mZ(zc(x))); g.strokeStyle = 'rgba(110,150,210,.8)'; g.lineWidth = 3; g.stroke();
+}
+function drawMap() {
+  mg.clearRect(0, 0, MW, MH); mg.drawImage(mapBase, 0, 0);
+  for (const a of animals) {
+    mg.fillStyle = a.state === 'burning' ? '#ff7a2a' : a.state === 'dead' ? '#55504a' : a.kind === 'sheep' ? '#f2ecdc' : '#d2a06c';
+    mg.beginPath(); mg.arc(mX(a.g.position.x), mZ(a.g.position.z), a.state === 'burning' ? 6 : 4, 0, 7); mg.fill();
+  }
+  const x = mX(dragon.position.x), y = mZ(dragon.position.z), h = heading, c = Math.cos(h), s = -Math.sin(h);
+  mg.beginPath(); mg.moveTo(x + c * 13, y + s * 13); mg.lineTo(x - c * 8 - s * 8, y - s * 8 + c * 8); mg.lineTo(x - c * 8 + s * 8, y - s * 8 - c * 8); mg.closePath();
+  mg.fillStyle = '#e8322a'; mg.fill(); mg.strokeStyle = '#fff3dc'; mg.lineWidth = 2; mg.stroke();
+}
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 // ---------- post-processing: HDR bloom, filmic tone mapping, vignette, grain ----------
 let composer = null, finalPass = null;
@@ -538,10 +771,11 @@ function resize() {
   for (const p of [fire, smoke, embers]) p.mat.uniforms.scale.value = sc;
 }
 addEventListener('resize', resize); resize();
-const far = Math.max(1, 1.3 / camera.aspect);
+if (camera.aspect < 1) { camera.fov = 58; camera.updateProjectionMatrix(); resize(); }
+const far = camera.aspect < 1 ? 1.15 : 1;
 if (camera.aspect < 0.8) target.y = 3.8;
-controls.target.copy(target);
-camera.position.copy(target).add(V(5.8, 0.9, 10).multiplyScalar(far));
+controls.target.copy(target).add(START);
+camera.position.copy(controls.target).add(V(5.8, 0.9, 10).multiplyScalar(far));
 
 // ---------- roar control ----------
 const roarAt = [-9, -9, -9];
@@ -568,17 +802,17 @@ document.querySelectorAll('#pad button').forEach(b => {
   b.addEventListener('contextmenu', e => e.preventDefault());
 });
 const camDelta = V(), camOff = V(), desired = V();
-const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 let down = null;
 cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 cv.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) roarAll(); down = null; });
 
 // ---------- animate ----------
+let frameN = 0;
 const clock = new THREE.Clock(), mouth = V(), dir = V(), look = V(), vtmp = V();
 const fireC = [[2.4, 1.05, 0.28], [1.7, 0.36, 0.035], [0.32, 0.035, 0.005]];
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05), t = (T += dt * (reduce ? 0.25 : 1));
-  if (!reduce && T > nextAuto) { roarAt[autoI] = T; autoI = (autoI + 1) % 3; nextAuto = T + 2.8; }
+  if (!reduce && T > nextAuto && T - lastInput > 8) { roarAt[autoI] = T; autoI = (autoI + 1) % 3; nextAuto = T + 2.8; }
   skyMat.uniforms.time.value = t;
 
   // drive
@@ -590,7 +824,13 @@ renderer.setAnimationLoop(() => {
   heading += turnV * dt;
   let nx = dragon.position.x + Math.cos(heading) * speed * dt, nz = dragon.position.z - Math.sin(heading) * speed * dt;
   for (const b of boulders) { const dx = nx - b.x, dz = nz - b.z, d = Math.hypot(dx, dz), m = b.r + 1.1; if (d < m && d > 1e-4) { nx = b.x + dx / d * m; nz = b.z + dz / d * m; } }
-  const dd = Math.hypot(nx, nz); if (dd > 21) { nx *= 21 / dd; nz *= 21 / dd; }
+  nx = clamp(nx, -VALLEY_X, VALLEY_X);
+  { const lim = halfW(nx) * 0.92, off = nz - zc(nx); if (Math.abs(off) > lim) nz = zc(nx) + Math.sign(off) * lim; }
+  for (const tr of trees) {
+    if (Math.abs(tr.x - nx) > 3 || Math.abs(tr.z - nz) > 3) continue;
+    const dx = nx - tr.x, dz = nz - tr.z, d = Math.hypot(dx, dz), m = tr.r + 0.9;
+    if (d < m && d > 1e-4) { nx = tr.x + dx / d * m; nz = tr.z + dz / d * m; }
+  }
   const ch = Math.cos(heading), shd = Math.sin(heading), gh = (lx, lz) => terrainH(nx + ch * lx + shd * lz, nz - shd * lx + ch * lz);
   const fr = (gh(1.3, 0.7) + gh(1.3, -0.7)) / 2, bk = (gh(-0.95, 0.86) + gh(-0.95, -0.86)) / 2;
   groundY += ((fr + bk) / 2 - 0.3 - groundY) * (1 - Math.exp(-dt * 8));
@@ -628,7 +868,7 @@ renderer.setAnimationLoop(() => {
     placeSpikes(n.spikes, pts, 4, 3, NP.RY, -1, 0.75);
     const h = n.head, end = pts[NN - 1];
     dir.copy(end).sub(pts[NN - 4]).normalize().multiplyScalar(0.45).add(look.copy(n.face).normalize().multiplyScalar(0.55));
-    dir.y += Math.sin(t * 1.5 + ph) * 0.07 - r * 0.12; dir.normalize();
+    dir.y += Math.sin(t * 1.5 + ph) * 0.07 - r * (0.42 + 0.12 * i); dir.normalize();
     h.g.position.copy(end).addScaledVector(dir, 0.1);
     h.g.lookAt(dragon.localToWorld(look.copy(h.g.position).add(dir)));
     h.jaw.rotation.x = 0.06 + r * 0.55 + Math.max(0, Math.sin(t * 0.6 + ph)) * 0.08;
@@ -648,6 +888,8 @@ renderer.setAnimationLoop(() => {
     if (L >= 1) { fire.alpha[i] = 0; if (Math.random() < 0.3) smoke.spawn(vtmp.set(fire.pos[k], fire.pos[k + 1], fire.pos[k + 2]), V(fire.vel[k] * 0.2, 0.7, fire.vel[k + 2] * 0.2), 2.4 + Math.random()); continue; }
     const tb = dt * 9 * L; fire.vel[k] = fire.vel[k] * d + (Math.random() - 0.5) * tb; fire.vel[k + 1] = fire.vel[k + 1] * d + dt * 3 + (Math.random() - 0.5) * tb; fire.vel[k + 2] = fire.vel[k + 2] * d + (Math.random() - 0.5) * tb;
     fire.pos[k] += fire.vel[k] * dt; fire.pos[k + 1] += fire.vel[k + 1] * dt; fire.pos[k + 2] += fire.vel[k + 2] * dt;
+    // flames that reach the ground roll along it instead of passing through
+    if (fire.pos[k + 1] < groundY + 0.35 && Math.abs(fire.pos[k] - dragon.position.x) < 25 && Math.abs(fire.pos[k + 2] - dragon.position.z) < 25) { fire.pos[k + 1] = groundY + 0.35; fire.vel[k + 1] = Math.abs(fire.vel[k + 1]) * 0.15; fire.vel[k] *= 1.04; fire.vel[k + 2] *= 1.04; }
     const a = L < 0.22 ? 0 : 1, f = a ? (L - 0.22) / 0.78 : L / 0.22, c0 = fireC[a], c1 = fireC[a + 1];
     fire.col[k] = c0[0] + (c1[0] - c0[0]) * f; fire.col[k + 1] = c0[1] + (c1[1] - c0[1]) * f; fire.col[k + 2] = c0[2] + (c1[2] - c0[2]) * f;
     fire.size[i] = 0.18 + 1.25 * L ** 0.75; fire.alpha[i] = Math.min(1, L * 12) * (1 - L) ** 1.5 * 0.26;
@@ -670,6 +912,13 @@ renderer.setAnimationLoop(() => {
   }
   embers.flush();
   mists.forEach((m, i) => { m.position.x += Math.sin(t * 0.05 + i) * dt * 0.15; });
+  waterNormal.offset.set(t * 0.02, t * 0.013);
+  updateAnimals(dt, t);
+  if ((frameN++ & 3) === 0) {
+    drawMap();
+    const roaming = animals.filter(a => a.state !== 'burning' && a.state !== 'dead').length, txt = `Torched ${torched} · ${roaming} still roaming`;
+    if (scoreEl.textContent !== txt) scoreEl.textContent = txt;
+  }
 
   // camera follows; while walking forward it eases round to a three-quarter view from behind
   desired.set(nx + Math.cos(heading) * 0.6, groundY + target.y, nz - Math.sin(heading) * 0.6);
