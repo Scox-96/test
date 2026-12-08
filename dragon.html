@@ -25,6 +25,11 @@ p{margin:0 0 14px;opacity:.85;text-shadow:0 1px 8px #000}
 button{pointer-events:auto;font:600 16px Cinzel,Georgia,serif;min-height:44px;padding:10px 20px;border-radius:999px;border:1px solid #ffb35c88;background:linear-gradient(#c2361a,#7a140f);color:#fff3dc;cursor:pointer;box-shadow:0 4px 24px #ff5a1a55}
 button:hover{filter:brightness(1.15)}
 button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
+#pad{position:fixed;right:max(4vw,16px);bottom:max(4vw,16px);display:none;grid-template-columns:repeat(3,60px);grid-template-rows:repeat(2,60px);gap:8px;user-select:none;-webkit-user-select:none}
+#pad button{width:60px;height:60px;min-height:0;padding:0;border-radius:16px;background:#ffffff1c;border:1px solid #ffffff45;box-shadow:none;display:grid;place-items:center;touch-action:none;backdrop-filter:blur(6px)}
+#pad button:active{background:#ff8a3a55}
+#pad svg path{fill:none;stroke:#fff3dc;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+@media (pointer:coarse){#pad{display:grid}#hint{display:none}}
 </style>
 </head>
 <body>
@@ -33,8 +38,14 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
   <h1>The Three-Headed Dragon</h1>
   <p id="status">Summoning the dragon…</p>
   <button id="roar" type="button">Breathe fire</button>
-  <p id="hint">Drag to walk around it · scroll or pinch to zoom · tap to make it roar</p>
+  <p id="hint">Arrow keys or WASD to walk · Shift to run · Space to breathe fire · drag to look around · scroll to zoom</p>
 </header>
+<div id="pad" aria-label="Movement controls">
+  <button type="button" data-k="f" aria-label="Walk forward" style="grid-area:1/2"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button type="button" data-k="l" aria-label="Turn left" style="grid-area:2/1"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(-90deg)"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button type="button" data-k="b" aria-label="Walk backward" style="grid-area:2/2"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(180deg)"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button type="button" data-k="r" aria-label="Turn right" style="grid-area:2/3"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(90deg)"><path d="M6 15l6-6 6 6"/></svg></button>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/CopyShader.js"></script>
@@ -50,7 +61,7 @@ const status = document.getElementById('status');
 if (!window.THREE || !THREE.OrbitControls) {
   status.textContent = 'The 3D engine could not load. Check your connection and reload.';
 } else {
-status.textContent = 'Its three heads take turns breathing fire. Tap the dragon, or the button, to make all three roar at once.';
+status.textContent = matchMedia('(pointer:coarse)').matches ? 'Steer it with the pad below. Tap the dragon, or the button, to make all three heads roar.' : 'Click the scene, then steer it with the arrow keys. Its three heads take turns breathing fire.';
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cv = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({canvas: cv, antialias: true, powerPreference: 'high-performance'});
@@ -66,9 +77,9 @@ const controls = new THREE.OrbitControls(camera, cv);
 controls.enableDamping = true; controls.enablePan = false;
 controls.minDistance = 4; controls.maxDistance = 32; controls.maxPolarAngle = 1.5;
 controls.autoRotate = !reduce; controls.autoRotateSpeed = 0.5;
-let idle;
-controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idle); });
-controls.addEventListener('end', () => { clearTimeout(idle); if (!reduce) idle = setTimeout(() => controls.autoRotate = true, 5000); });
+let dragging = false, lastInput = -99;
+controls.addEventListener('start', () => { dragging = true; });
+controls.addEventListener('end', () => { dragging = false; lastInput = T; });
 
 // ---------- utilities ----------
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -280,24 +291,32 @@ const spineSpikes = Array.from({length: Math.floor((NS - 10) / 3)}, () => mesh(c
 const tailBlade = mesh(cone, M.spike, null, null, [0.3, 0.6, 0.05]);
 const RYb = SP.RY.slice();
 
-// ---------- legs with toes and claws ----------
-function leg(ctrl, kr, z) {
-  const pts = curve(ctrl.map(p => V(p[0], p[1], p[2] * z)), 40);
+// ---------- legs with toes and claws, re-posed every frame for walking ----------
+const legs = [];
+function leg(ctrl, kr, z, ph) {
+  const base = ctrl.map(p => V(p[0], p[1], p[2] * z));
   const pr = profile(40, kr.map(([s, r]) => [s, r * 0.85]), kr, 0.05, 0.06);
-  staticLoft(pts, pr.RX, pr.RY, M.skin, skinCol, null, 4, 2, 24);
-  const ank = pts[39];
+  const L = Loft(40, 24, M.skin, null, 4, 2), foot = new THREE.Group(); dragon.add(foot);
   for (const dz of [-0.2, -0.07, 0.07, 0.2]) {
-    const tp = curve([ank.clone().add(V(-0.02, 0.04, 0)), ank.clone().add(V(0.22, -0.02, dz * 0.6)), ank.clone().add(V(0.44, -0.07, dz)), ank.clone().add(V(0.56, -0.08, dz * 1.05))], 14);
+    const tp = curve([V(-0.02, 0.04, 0), V(0.22, -0.02, dz * 0.6), V(0.44, -0.07, dz), V(0.56, -0.08, dz * 1.05)], 14);
     const tpr = profile(14, [[0, 0.1], [0.5, 0.075], [1, 0.06]], [[0, 0.09], [0.5, 0.065], [1, 0.05]], 0, 0.15);
-    staticLoft(tp, tpr.RX, tpr.RY, M.skin, skinCol, null, 1, 1, 14, {n: 3, amp: 0.15});
+    staticLoft(tp, tpr.RX, tpr.RY, M.skin, skinCol, foot, 1, 1, 14, {n: 3, amp: 0.15});
     const e = tp[13], cp = curve([e.clone().add(V(-0.03, 0.02, 0)), e.clone().add(V(0.1, 0.0, 0)), e.clone().add(V(0.17, -0.06, 0))], 12);
     const cpr = profile(12, [[0, 0.045], [1, 0.004]], [[0, 0.05], [1, 0.004]], 0, 0);
-    staticLoft(cp, cpr.RX, cpr.RY, M.horn, (s, ca, o) => o.copy(CC.horn2).lerp(CC.horn0, 0.4 * (1 - s)), null, 1, 1, 12);
+    staticLoft(cp, cpr.RX, cpr.RY, M.horn, (s, ca, o) => o.copy(CC.horn2).lerp(CC.horn0, 0.4 * (1 - s)), foot, 1, 1, 12);
   }
+  const l = {base, pr, L, foot, ph}; legs.push(l); legPose(l, 0, 0);
+}
+// Each foot swings forward while lifted, then plants and slides back under the body
+function legPose(l, g, amt) {
+  const c = l.base.map(p => p.clone()), ph = g + l.ph, dx = -Math.cos(ph) * 0.36 * amt, lift = Math.max(0, Math.sin(ph)) * 0.26 * amt;
+  c[4].x += dx; c[4].y += lift; c[3].x += dx * 0.8; c[3].y += lift * 0.85; c[2].x += dx * 0.45; c[2].y += lift * 0.35; c[1].x += dx * 0.12;
+  const pts = curve(c, 40); l.L.update(pts, l.pr.RX, l.pr.RY, skinCol);
+  l.foot.position.copy(pts[39]); l.foot.rotation.z = -lift * 1.4;
 }
 for (const z of [-1, 1]) {
-  leg([[-1.05, 2.45, 0.4], [-0.95, 1.75, 0.8], [-0.38, 1.15, 0.86], [-0.85, 0.72, 0.86], [-0.95, 0.44, 0.86]], [[0, 0.62], [0.28, 0.55], [0.47, 0.22], [0.62, 0.17], [0.85, 0.12], [1, 0.1]], z);
-  leg([[1.2, 2.45, 0.3], [1.08, 1.8, 0.64], [0.82, 1.2, 0.7], [1.1, 0.72, 0.7], [1.22, 0.44, 0.7]], [[0, 0.46], [0.25, 0.38], [0.5, 0.16], [0.8, 0.115], [1, 0.095]], z);
+  leg([[-1.05, 2.45, 0.4], [-0.95, 1.75, 0.8], [-0.38, 1.15, 0.86], [-0.85, 0.72, 0.86], [-0.95, 0.44, 0.86]], [[0, 0.62], [0.28, 0.55], [0.47, 0.22], [0.62, 0.17], [0.85, 0.12], [1, 0.1]], z, z > 0 ? 0 : Math.PI);
+  leg([[1.2, 2.45, 0.3], [1.08, 1.8, 0.64], [0.82, 1.2, 0.7], [1.1, 0.72, 0.7], [1.22, 0.44, 0.7]], [[0, 0.46], [0.25, 0.38], [0.5, 0.16], [0.8, 0.115], [1, 0.095]], z, z > 0 ? Math.PI : 0);
 }
 
 // ---------- heads ----------
@@ -410,6 +429,7 @@ const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(sky.geometry, sk
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(envScene, 0.02, 0.1, 500).texture;
 
 // ---------- terrain: crag, rubble field and snow-capped ridges ----------
+const boulders = [];
 function terrainH(x, z) {
   const d = Math.hypot(x, z);
   let h = -1.0 + 1.5 * fbm(x * 0.07 + 50, z * 0.07 + 50, 5) + 0.4 * fbm(x * 0.5, z * 0.5, 3) - 0.2;
@@ -446,7 +466,7 @@ function terrainH(x, z) {
     for (let k = 0; k < q.count; k++) { const vx = q.getX(k), vy = q.getY(k), vz = q.getZ(k), f = 1 + 0.28 * (fbm(vx * 1.4 + i * 7, vz * 1.4 + vy, 4) - 0.5) + 0.12 * Math.abs(vy); q.setXYZ(k, vx * f, vy * f * 0.8, vz * f); }
     g.computeVertexNormals();
     const s = 0.3 + rnd() * 0.9, b = mesh(g, bm, V(x, terrainH(x, z) + s * 0.2, z), scene, [s * (1 + rnd()), s * (0.6 + rnd() * 0.5), s * (1 + rnd())]);
-    b.rotation.y = rnd() * 6; b.castShadow = b.receiveShadow = true;
+    b.rotation.y = rnd() * 6; b.castShadow = b.receiveShadow = true; boulders.push({x, z, r: s * 1.3});
   }
 }
 
@@ -528,7 +548,27 @@ const roarAt = [-9, -9, -9];
 let T = 0, nextAuto = 1.2, autoI = 0;
 const env = i => { const a = T - roarAt[i]; return a < 0 || a > 2.1 ? 0 : a < 0.35 ? a / 0.35 : a > 1.7 ? (2.1 - a) / 0.4 : 1; };
 function roarAll() { for (let i = 0; i < 3; i++) roarAt[i] = T + i * 0.1; nextAuto = T + 3.4; }
-document.getElementById('roar').addEventListener('click', roarAll);
+document.getElementById('roar').addEventListener('click', e => { roarAll(); e.currentTarget.blur(); });
+
+// ---------- driving: arrow keys / WASD, Shift to run, Space to breathe fire, on-screen pad for touch ----------
+const held = {};
+let heading = 0, speed = 0, turnV = 0, gait = 0, gaitAmt = 0, groundY = 0;
+const KEYMAP = {ArrowUp: 'f', KeyW: 'f', ArrowDown: 'b', KeyS: 'b', ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r'};
+addEventListener('keydown', e => {
+  if (KEYMAP[e.code]) { held[KEYMAP[e.code]] = true; e.preventDefault(); }
+  if (e.key === 'Shift') held.run = true;
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) roarAll(); }
+});
+addEventListener('keyup', e => { if (KEYMAP[e.code]) held[KEYMAP[e.code]] = false; if (e.key === 'Shift') held.run = false; });
+addEventListener('blur', () => { for (const k in held) held[k] = false; });
+document.querySelectorAll('#pad button').forEach(b => {
+  const k = b.dataset.k, off = () => { held[k] = false; };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); held[k] = true; try { b.setPointerCapture(e.pointerId); } catch (err) {} });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, off);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+const camDelta = V(), camOff = V(), desired = V();
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 let down = null;
 cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 cv.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) roarAll(); down = null; });
@@ -541,9 +581,32 @@ renderer.setAnimationLoop(() => {
   if (!reduce && T > nextAuto) { roarAt[autoI] = T; autoI = (autoI + 1) % 3; nextAuto = T + 2.8; }
   skyMat.uniforms.time.value = t;
 
+  // drive
+  const want = (held.f ? 1 : 0) - (held.b ? 1 : 0), turn = (held.l ? 1 : 0) - (held.r ? 1 : 0);
+  if (want || turn) lastInput = T;
+  const vmax = want > 0 ? (held.run ? 4.4 : 2.2) : 1.3;
+  speed += (want * vmax - speed) * (1 - Math.exp(-dt * 3));
+  turnV += (turn * (held.run ? 1.0 : 1.4) - turnV) * (1 - Math.exp(-dt * 5));
+  heading += turnV * dt;
+  let nx = dragon.position.x + Math.cos(heading) * speed * dt, nz = dragon.position.z - Math.sin(heading) * speed * dt;
+  for (const b of boulders) { const dx = nx - b.x, dz = nz - b.z, d = Math.hypot(dx, dz), m = b.r + 1.1; if (d < m && d > 1e-4) { nx = b.x + dx / d * m; nz = b.z + dz / d * m; } }
+  const dd = Math.hypot(nx, nz); if (dd > 21) { nx *= 21 / dd; nz *= 21 / dd; }
+  const ch = Math.cos(heading), shd = Math.sin(heading), gh = (lx, lz) => terrainH(nx + ch * lx + shd * lz, nz - shd * lx + ch * lz);
+  const fr = (gh(1.3, 0.7) + gh(1.3, -0.7)) / 2, bk = (gh(-0.95, 0.86) + gh(-0.95, -0.86)) / 2;
+  groundY += ((fr + bk) / 2 - 0.3 - groundY) * (1 - Math.exp(-dt * 8));
+  const moving = Math.min(1.3, Math.abs(speed) / 2.2 + Math.abs(turnV) * 0.5);
+  gaitAmt += (moving - gaitAmt) * (1 - Math.exp(-dt * 4));
+  if (gaitAmt > 0.02) gait += dt * (4 + Math.abs(speed) * 1.6) * (speed < -0.05 ? -1 : 1);
+  dragon.position.set(nx, groundY - Math.abs(Math.sin(gait)) * 0.05 * gaitAmt, nz);
+  dragon.rotation.y = heading;
+  dragon.rotation.z += (Math.atan2(fr - bk, 2.25) - dragon.rotation.z) * (1 - Math.exp(-dt * 6));
+  dragon.updateMatrixWorld(true);
+  for (const l of legs) legPose(l, gait, gaitAmt);
+  moonLight.position.set(nx - 9, groundY + 13, nz + 11); moonLight.target.position.set(nx, groundY + 1.5, nz);
+
   const breath = 1 + Math.sin(t * 1.6) * 0.03;
   for (let i = 0; i < NB; i++) RYb[i] = SP.RY[i] * breath;
-  const w1 = Math.sin(t * 1.2) * 1.0, w2 = Math.sin(t * 1.2 - 1.3) * 1.5;
+  const w1 = Math.sin(t * 1.2) * 1.0 + Math.sin(gait) * 0.35 * gaitAmt, w2 = Math.sin(t * 1.2 - 1.3) * 1.5 + Math.sin(gait - 1) * 0.5 * gaitAmt;
   const H = V(-1.45, 2.2, 0), sp = [];
   for (let i = 0; i < NB; i++) sp.push(bez(V(1.85, 2.5, 0), V(0.2, 2.5, 0), H, i / (NB - 1)));
   for (let i = 1; i <= NT; i++) sp.push(cub(H, V(-2.9, 1.5, 0.15 * w1), V(-4.3, 0.55, w1), V(-5.8, 0.75 + Math.sin(t * 1.6) * 0.3, w2), i / NT));
@@ -567,10 +630,10 @@ renderer.setAnimationLoop(() => {
     dir.copy(end).sub(pts[NN - 4]).normalize().multiplyScalar(0.45).add(look.copy(n.face).normalize().multiplyScalar(0.55));
     dir.y += Math.sin(t * 1.5 + ph) * 0.07 - r * 0.12; dir.normalize();
     h.g.position.copy(end).addScaledVector(dir, 0.1);
-    h.g.lookAt(look.copy(h.g.position).add(dir));
+    h.g.lookAt(dragon.localToWorld(look.copy(h.g.position).add(dir)));
     h.jaw.rotation.x = 0.06 + r * 0.55 + Math.max(0, Math.sin(t * 0.6 + ph)) * 0.08;
     h.glowMat.emissiveIntensity = r * 6;
-    mouth.set(0, -0.07, 0.82); h.g.localToWorld(mouth);
+    h.g.updateMatrixWorld(true); mouth.set(0, -0.07, 0.82); h.g.localToWorld(mouth); dir.transformDirection(dragon.matrixWorld);
     h.light.position.copy(mouth).addScaledVector(dir, 1.6);
     h.light.intensity = r * (5 + Math.sin(t * 31 + i) * 0.8 + Math.sin(t * 17) * 0.6);
     if (r > 0.55) for (let j = 0; j < Math.ceil(dt * 520); j++) {
@@ -600,7 +663,7 @@ renderer.setAnimationLoop(() => {
   smoke.flush();
   for (let i = 0; i < embers.N; i++) {
     const k = i * 3; embers.life[i] += dt / embers.ttl[i];
-    if (embers.life[i] >= 1) { embers.life[i] = 0; embers.pos[k] = (Math.random() - 0.5) * 20; embers.pos[k + 1] = 0; embers.pos[k + 2] = (Math.random() - 0.5) * 20; }
+    if (embers.life[i] >= 1) { embers.life[i] = 0; embers.pos[k] = dragon.position.x + (Math.random() - 0.5) * 20; embers.pos[k + 1] = groundY; embers.pos[k + 2] = dragon.position.z + (Math.random() - 0.5) * 20; }
     embers.pos[k] += Math.sin(t + i) * dt * 0.25; embers.pos[k + 1] += embers.vel[k + 1] * dt;
     embers.col[k] = 3; embers.col[k + 1] = 0.9; embers.col[k + 2] = 0.2;
     embers.size[i] = 0.05; embers.alpha[i] = Math.sin(embers.life[i] * Math.PI) * (0.6 + 0.4 * Math.sin(t * 7 + i));
@@ -608,6 +671,17 @@ renderer.setAnimationLoop(() => {
   embers.flush();
   mists.forEach((m, i) => { m.position.x += Math.sin(t * 0.05 + i) * dt * 0.15; });
 
+  // camera follows; while walking forward it eases round to a three-quarter view from behind
+  desired.set(nx + Math.cos(heading) * 0.6, groundY + target.y, nz - Math.sin(heading) * 0.6);
+  camDelta.copy(desired).sub(controls.target).multiplyScalar(1 - Math.exp(-dt * 4));
+  controls.target.add(camDelta); camera.position.add(camDelta);
+  if (!dragging && speed > 0.4) {
+    camOff.copy(camera.position).sub(controls.target);
+    const cur = Math.atan2(camOff.z, camOff.x), goal = Math.atan2(Math.sin(heading), -Math.cos(heading)) + 0.55;
+    const a = cur + wrapA(goal - cur) * (1 - Math.exp(-dt * 1.1)), rr = Math.hypot(camOff.x, camOff.z);
+    camera.position.set(controls.target.x + Math.cos(a) * rr, camera.position.y, controls.target.z + Math.sin(a) * rr);
+  }
+  controls.autoRotate = !reduce && !dragging && T - lastInput > 6 && Math.abs(speed) < 0.1;
   controls.update();
   if (composer) { finalPass.uniforms.time.value = t; composer.render(); } else renderer.render(scene, camera);
 });
