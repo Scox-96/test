@@ -801,7 +801,7 @@ function roarAll() { for (let i = 0; i < 3; i++) roarAt[i] = T + i * 0.1; nextAu
 document.getElementById('roar').addEventListener('click', e => { roarAll(); e.currentTarget.blur(); });
 
 // ---------- aiming: lock onto the best prey ahead; heads track it and the fire leads it ----------
-const LOCK_R = 36, FIRE_R = 16, LOCK_A = 1.05;
+const LOCK_R = 36, FIRE_R = 18, LOCK_A = 1.05;
 let target = null;
 const aimEl = document.getElementById('aim'), aimTxt = document.getElementById('aimTxt'), tp = V(), tl = V(), aimV = V();
 const alive = a => a.state !== 'burning' && a.state !== 'dead';
