@@ -35,6 +35,15 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
 #score{margin:8px 0 0;font:600 15px/1.3 Cinzel,Georgia,serif;text-shadow:0 1px 8px #000;opacity:1}
 #toast{position:fixed;left:50%;top:24%;transform:translateX(-50%);margin:0;font:700 clamp(20px,3vw,30px)/1.2 Cinzel,Georgia,serif;color:#ffcf8a;text-shadow:0 2px 18px #000;opacity:0;transition:opacity .5s;pointer-events:none;text-align:center;white-space:nowrap}
 #toast.show{opacity:1}
+#aim{position:fixed;left:0;top:0;width:64px;height:64px;margin:-32px 0 0 -32px;pointer-events:none;opacity:0;transition:opacity .25s;color:#fff3dc;filter:drop-shadow(0 0 4px #000a)}
+#aim.on{opacity:1}
+#aim svg{width:100%;height:100%;overflow:visible}
+#aim path,#aim circle{fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}
+#aim.hot{color:#ff8a2a}
+#aim.hot svg{animation:aimpulse .8s ease-in-out infinite}
+@keyframes aimpulse{50%{transform:scale(.86)}}
+#aimTxt{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:4px;font:700 12px/1 Cinzel,Georgia,serif;letter-spacing:.06em;white-space:nowrap;text-shadow:0 1px 6px #000}
+@media (prefers-reduced-motion:reduce){#aim.hot svg{animation:none}}
 @media (pointer:coarse){#pad{display:grid}#hint{display:none}}
 @media (max-width:600px){#score{font-size:13px}}
 </style>
@@ -45,14 +54,16 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
   <h1>The Three-Headed Dragon</h1>
   <p id="status">Summoning the dragon…</p>
   <button id="roar" type="button">Breathe fire</button>
-  <p id="hint">Arrow keys or WASD to walk · Shift to run · Space to breathe fire · drag to look around · scroll to zoom</p>
+  <p id="hint">Arrow keys or WASD to walk · Shift to run · Space to breathe fire · Tab to switch target · drag to look around · scroll to zoom</p>
 </header>
 <div id="hud"><canvas id="map" width="520" height="190" aria-label="Map of the valley"></canvas><p id="score" aria-live="polite">Torched 0</p></div>
 <p id="toast" aria-live="polite"></p>
+<div id="aim" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M4 18V4h14M46 4h14v14M60 46v14H46M18 60H4V46"/><circle cx="32" cy="32" r="3"/></svg><span id="aimTxt"></span></div>
 <div id="pad" aria-label="Movement controls">
   <button type="button" data-k="f" aria-label="Walk forward" style="grid-area:1/2"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
   <button type="button" data-k="l" aria-label="Turn left" style="grid-area:2/1"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(-90deg)"><path d="M6 15l6-6 6 6"/></svg></button>
   <button type="button" data-k="b" aria-label="Walk backward" style="grid-area:2/2"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(180deg)"><path d="M6 15l6-6 6 6"/></svg></button>
+  <button type="button" id="nextT" aria-label="Switch target" style="grid-area:1/3"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path d="M12 10v4M10 12h4"/></svg></button>
   <button type="button" data-k="r" aria-label="Turn right" style="grid-area:2/3"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(90deg)"><path d="M6 15l6-6 6 6"/></svg></button>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
@@ -637,7 +648,7 @@ function addAnimal(kind, x, z) {
   const A = kind === 'sheep' ? makeSheep() : makeDeer(Math.random() < 0.45);
   A.g.rotation.order = 'YXZ'; scene.add(A.g); A.g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   Object.assign(A, {kind, h: Math.random() * 6.28, speed: 0, vgoal: 0, state: 'wander', t: Math.random() * 3, phase: Math.random() * 6, burn: 0, dead: 0, light: null,
-    home: V(x, 0, z), r: kind === 'sheep' ? 0.8 : 0.9, cy: kind === 'sheep' ? 0.85 : 1.25, walk: kind === 'sheep' ? 0.6 : 0.9, run: kind === 'sheep' ? 3.4 : 5.0});
+    home: V(x, 0, z), r: kind === 'sheep' ? 0.8 : 0.9, cy: kind === 'sheep' ? 0.85 : 1.25, walk: kind === 'sheep' ? 0.6 : 0.9, run: kind === 'sheep' ? 3.2 : 4.3});
   A.goal = A.h; A.g.position.set(x, terrainH(x, z), z); animals.push(A);
 }
 [['sheep', 24, 7, 6], ['deer', -20, -9, 4], ['sheep', -52, 9, 6], ['deer', 62, -11, 4], ['sheep', 98, 6, 6], ['deer', -105, 8, 4], ['sheep', -140, -6, 5], ['deer', 135, 10, 3]].forEach(([kind, hx, off, n]) => {
@@ -662,7 +673,7 @@ function updateAnimals(dt, t) {
   for (const a of animals) {
     const P = a.g.position, dx = P.x - px, dz = P.z - pz, d = Math.hypot(dx, dz);
     if (a.state === 'wander' || a.state === 'graze') {
-      if (d < (a.kind === 'sheep' ? 9 : 13)) a.state = 'flee';
+      if (d < (a.kind === 'sheep' ? 8 : 11)) a.state = 'flee';
       else if ((a.t -= dt) <= 0) {
         if (Math.random() < 0.45) { a.state = 'graze'; a.vgoal = 0; a.t = 2 + Math.random() * 4; }
         else { a.state = 'wander'; const tx = a.home.x + (Math.random() - 0.5) * 24, tz = a.home.z + (Math.random() - 0.5) * 16; a.goal = Math.atan2(-(tz - P.z), tx - P.x); a.vgoal = a.walk; a.t = 3 + Math.random() * 4; }
@@ -683,7 +694,7 @@ function updateAnimals(dt, t) {
       if (a.dead > 35 && d > 35) respawn(a);
     }
     // ignite when any live flame touches the body
-    if ((a.state !== 'burning' && a.state !== 'dead') && d < 25) {
+    if ((a.state !== 'burning' && a.state !== 'dead') && d < 30) {
       const cx = P.x, cy = P.y + a.cy, cz = P.z, rr = (a.r + 0.45) ** 2;
       for (let i = 0; i < fire.N; i++) {
         if (fire.life[i] >= 0.9) continue;
@@ -738,6 +749,7 @@ function drawMap() {
     mg.fillStyle = a.state === 'burning' ? '#ff7a2a' : a.state === 'dead' ? '#55504a' : a.kind === 'sheep' ? '#f2ecdc' : '#d2a06c';
     mg.beginPath(); mg.arc(mX(a.g.position.x), mZ(a.g.position.z), a.state === 'burning' ? 6 : 4, 0, 7); mg.fill();
   }
+  if (target) { mg.beginPath(); mg.arc(mX(target.g.position.x), mZ(target.g.position.z), 9, 0, 7); mg.strokeStyle = '#ff8a2a'; mg.lineWidth = 2.5; mg.stroke(); }
   const x = mX(dragon.position.x), y = mZ(dragon.position.z), h = heading, c = Math.cos(h), s = -Math.sin(h);
   mg.beginPath(); mg.moveTo(x + c * 13, y + s * 13); mg.lineTo(x - c * 8 - s * 8, y - s * 8 + c * 8); mg.lineTo(x - c * 8 + s * 8, y - s * 8 - c * 8); mg.closePath();
   mg.fillStyle = '#e8322a'; mg.fill(); mg.strokeStyle = '#fff3dc'; mg.lineWidth = 2; mg.stroke();
@@ -788,6 +800,45 @@ const env = i => { const a = T - roarAt[i]; return a < 0 || a > 2.1 ? 0 : a < 0.
 function roarAll() { for (let i = 0; i < 3; i++) roarAt[i] = T + i * 0.1; nextAuto = T + 3.4; }
 document.getElementById('roar').addEventListener('click', e => { roarAll(); e.currentTarget.blur(); });
 
+// ---------- aiming: lock onto the best prey ahead; heads track it and the fire leads it ----------
+const LOCK_R = 36, FIRE_R = 16, LOCK_A = 1.05;
+let target = null;
+const aimEl = document.getElementById('aim'), aimTxt = document.getElementById('aimTxt'), tp = V(), tl = V(), aimV = V();
+const alive = a => a.state !== 'burning' && a.state !== 'dead';
+function preyInfo(a) {
+  const dx = a.g.position.x - dragon.position.x, dz = a.g.position.z - dragon.position.z;
+  return {d: Math.hypot(dx, dz), ang: wrapA(Math.atan2(-dz, dx) - heading)};
+}
+const lockable = a => { if (!alive(a)) return false; const q = preyInfo(a); return q.d < LOCK_R && Math.abs(q.ang) < LOCK_A; };
+function pickTarget(skip) {
+  let best = null, bs = 1e9;
+  for (const a of animals) { if (a === skip || !lockable(a)) continue; const q = preyInfo(a), sc = q.d + Math.abs(q.ang) * 16; if (sc < bs) { bs = sc; best = a; } }
+  return best;
+}
+function cycleTarget() {
+  const c = animals.filter(lockable).sort((a, b) => preyInfo(a).ang - preyInfo(b).ang);
+  if (!c.length) return; target = c[(c.indexOf(target) + 1) % c.length];
+}
+document.getElementById('nextT').addEventListener('pointerdown', e => { e.preventDefault(); lastInput = T; cycleTarget(); });
+function predictTarget(from, out) {
+  // aim at the body, leading it by the flame's flight time
+  const a = target, P = a.g.position, fly = Math.min(1, from.distanceTo(P) / 11);
+  return out.set(P.x + Math.cos(a.h) * a.speed * fly, P.y + a.cy * 0.7, P.z - Math.sin(a.h) * a.speed * fly);
+}
+function updateAim() {
+  if (target && !lockable(target)) target = null;
+  if (!target) target = pickTarget(null);
+  if (!target) { aimEl.classList.remove('on'); return; }
+  const q = preyInfo(target), hot = q.d < FIRE_R;
+  tp.copy(target.g.position); tp.y += target.cy; tp.project(camera);
+  if (tp.z > 1) { aimEl.classList.remove('on'); return; }
+  const sc = Math.max(0.6, Math.min(1.5, 14 / q.d));
+  aimEl.style.transform = `translate(${(tp.x + 1) / 2 * innerWidth}px,${(1 - tp.y) / 2 * innerHeight}px) scale(${sc.toFixed(2)})`;
+  aimEl.classList.add('on'); aimEl.classList.toggle('hot', hot);
+  const txt = hot ? 'In range' : `${Math.round(q.d - FIRE_R)}m closer`;
+  if (aimTxt.textContent !== txt) aimTxt.textContent = txt;
+}
+
 // ---------- driving: arrow keys / WASD, Shift to run, Space to breathe fire, on-screen pad for touch ----------
 const held = {};
 let heading = 0, speed = 0, turnV = 0, gait = 0, gaitAmt = 0, groundY = 0;
@@ -796,10 +847,11 @@ addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { held[KEYMAP[e.code]] = true; e.preventDefault(); }
   if (e.key === 'Shift') held.run = true;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) roarAll(); }
+  if (e.code === 'Tab' || e.code === 'KeyE') { e.preventDefault(); lastInput = T; cycleTarget(); }
 });
 addEventListener('keyup', e => { if (KEYMAP[e.code]) held[KEYMAP[e.code]] = false; if (e.key === 'Shift') held.run = false; });
 addEventListener('blur', () => { for (const k in held) held[k] = false; });
-document.querySelectorAll('#pad button').forEach(b => {
+document.querySelectorAll('#pad button[data-k]').forEach(b => {
   const k = b.dataset.k, off = () => { held[k] = false; };
   b.addEventListener('pointerdown', e => { e.preventDefault(); held[k] = true; try { b.setPointerCapture(e.pointerId); } catch (err) {} });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, off);
@@ -822,10 +874,12 @@ renderer.setAnimationLoop(() => {
   // drive
   const want = (held.f ? 1 : 0) - (held.b ? 1 : 0), turn = (held.l ? 1 : 0) - (held.r ? 1 : 0);
   if (want || turn) lastInput = T;
-  const vmax = want > 0 ? (held.run ? 4.4 : 2.2) : 1.3;
+  const vmax = want > 0 ? (held.run ? 5.2 : 2.6) : 1.3;
   speed += (want * vmax - speed) * (1 - Math.exp(-dt * 3));
   turnV += (turn * (held.run ? 1.0 : 1.4) - turnV) * (1 - Math.exp(-dt * 5));
   heading += turnV * dt;
+  // while breathing fire at a locked target, the body swings gently to face it
+  if (target && !turn && (env(0) + env(1) + env(2)) > 0.3) heading += Math.max(-1.2, Math.min(1.2, preyInfo(target).ang * 2.5)) * dt;
   let nx = dragon.position.x + Math.cos(heading) * speed * dt, nz = dragon.position.z - Math.sin(heading) * speed * dt;
   for (const b of boulders) { const dx = nx - b.x, dz = nz - b.z, d = Math.hypot(dx, dz), m = b.r + 1.1; if (d < m && d > 1e-4) { nx = b.x + dx / d * m; nz = b.z + dz / d * m; } }
   nx = clamp(nx, -VALLEY_X, VALLEY_X);
@@ -872,7 +926,11 @@ renderer.setAnimationLoop(() => {
     placeSpikes(n.spikes, pts, 4, 3, NP.RY, -1, 0.75);
     const h = n.head, end = pts[NN - 1];
     dir.copy(end).sub(pts[NN - 4]).normalize().multiplyScalar(0.45).add(look.copy(n.face).normalize().multiplyScalar(0.55));
-    dir.y += Math.sin(t * 1.5 + ph) * 0.07 - r * (0.42 + 0.12 * i); dir.normalize();
+    dir.y += Math.sin(t * 1.5 + ph) * 0.07 - r * (0.42 + 0.12 * i) * (target ? 0.15 : 1); dir.normalize();
+    if (target) {
+      predictTarget(dragon.localToWorld(tl.copy(end)), aimV); dragon.worldToLocal(aimV).sub(end).normalize();
+      if (aimV.x > 0.05) dir.lerp(aimV, 0.45 + 0.5 * r).normalize();
+    }
     h.g.position.copy(end).addScaledVector(dir, 0.1);
     h.g.lookAt(dragon.localToWorld(look.copy(h.g.position).add(dir)));
     h.jaw.rotation.x = 0.06 + r * 0.55 + Math.max(0, Math.sin(t * 0.6 + ph)) * 0.08;
@@ -881,16 +939,16 @@ renderer.setAnimationLoop(() => {
     h.light.position.copy(mouth).addScaledVector(dir, 1.6);
     h.light.intensity = r * (5 + Math.sin(t * 31 + i) * 0.8 + Math.sin(t * 17) * 0.6);
     if (r > 0.55) for (let j = 0; j < Math.ceil(dt * 520); j++) {
-      const s = 6 + Math.random() * 3;
-      fire.spawn(mouth, V(dir.x * s + (Math.random() - 0.5) * 1.4, dir.y * s + (Math.random() - 0.5) * 1.4, dir.z * s + (Math.random() - 0.5) * 1.4), 0.6 + Math.random() * 0.35);
+      const s = 15 + Math.random() * 4, sp = target ? 1.2 : 1.6;
+      fire.spawn(mouth, V(dir.x * s + (Math.random() - 0.5) * sp, dir.y * s + (Math.random() - 0.5) * sp, dir.z * s + (Math.random() - 0.5) * sp), 0.8 + Math.random() * 0.3);
     }
   });
 
   for (let i = 0; i < fire.N; i++) {
     if (fire.life[i] >= 1) { fire.alpha[i] = 0; continue; }
-    const L = (fire.life[i] += dt / fire.ttl[i]), k = i * 3, d = 1 - dt * 1.6;
+    const L = (fire.life[i] += dt / fire.ttl[i]), k = i * 3, d = 1 - dt * 0.7;
     if (L >= 1) { fire.alpha[i] = 0; if (Math.random() < 0.3) smoke.spawn(vtmp.set(fire.pos[k], fire.pos[k + 1], fire.pos[k + 2]), V(fire.vel[k] * 0.2, 0.7, fire.vel[k + 2] * 0.2), 2.4 + Math.random()); continue; }
-    const tb = dt * 9 * L; fire.vel[k] = fire.vel[k] * d + (Math.random() - 0.5) * tb; fire.vel[k + 1] = fire.vel[k + 1] * d + dt * 3 + (Math.random() - 0.5) * tb; fire.vel[k + 2] = fire.vel[k + 2] * d + (Math.random() - 0.5) * tb;
+    const tb = dt * 9 * L; fire.vel[k] = fire.vel[k] * d + (Math.random() - 0.5) * tb; fire.vel[k + 1] = fire.vel[k + 1] * d + dt * 2.2 + (Math.random() - 0.5) * tb; fire.vel[k + 2] = fire.vel[k + 2] * d + (Math.random() - 0.5) * tb;
     fire.pos[k] += fire.vel[k] * dt; fire.pos[k + 1] += fire.vel[k + 1] * dt; fire.pos[k + 2] += fire.vel[k + 2] * dt;
     // flames that reach the ground roll along it instead of passing through
     if (fire.pos[k + 1] < groundY + 0.35 && Math.abs(fire.pos[k] - dragon.position.x) < 25 && Math.abs(fire.pos[k + 2] - dragon.position.z) < 25) { fire.pos[k + 1] = groundY + 0.35; fire.vel[k + 1] = Math.abs(fire.vel[k + 1]) * 0.15; fire.vel[k] *= 1.04; fire.vel[k + 2] *= 1.04; }
@@ -934,6 +992,7 @@ renderer.setAnimationLoop(() => {
   camera.position.lerp(desired, ck);
   lookT.lerp(lookGoal.set(focus.x + fxh * 5, focus.y - 0.6, focus.z + fzh * 5), ck);
   camera.lookAt(lookT);
+  camera.updateMatrixWorld(); updateAim();
   if (composer) { finalPass.uniforms.time.value = t; composer.render(); } else renderer.render(scene, camera);
 });
 }
