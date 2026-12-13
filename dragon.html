@@ -74,6 +74,9 @@ button:focus-visible{outline:3px solid #ffd27a;outline-offset:3px}
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/RenderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/ShaderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/libs/fflate.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/FBXLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/utils/SkeletonUtils.js"></script>
 <script>
 {
 const status = document.getElementById('status');
@@ -92,7 +95,7 @@ const FOGC = new THREE.Color(0.46, 0.56, 0.72);
 scene.background = FOGC; scene.fog = new THREE.FogExp2(FOGC, 0.0072);
 const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 400);
 // third-person camera: sits behind the dragon; drag to look around, wheel or pinch to zoom
-const camS = {yaw: 0, pitch: 0.36, dist: 15, lastDrag: -99};
+const camS = {yaw: 0, pitch: 0.34, dist: 19, lastDrag: -99};
 let dragging = false, lastInput = -99, pinch0 = 0, dist0 = 12;
 const ptrs = new Map();
 cv.addEventListener('pointerdown', e => {
@@ -104,11 +107,11 @@ cv.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY;
   if (ptrs.size === 1) { dragging = true; camS.yaw -= dx * 0.006; camS.pitch = Math.min(1.2, Math.max(0.05, camS.pitch + dy * 0.004)); }
-  else if (ptrs.size === 2 && pinch0) { const [a, b] = [...ptrs.values()]; camS.dist = Math.min(30, Math.max(6, dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])))); }
+  else if (ptrs.size === 2 && pinch0) { const [a, b] = [...ptrs.values()]; camS.dist = Math.min(36, Math.max(8, dist0 * pinch0 / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])))); }
 });
 const endPtr = e => { ptrs.delete(e.pointerId); if (!ptrs.size) { dragging = false; camS.lastDrag = T; } };
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
-cv.addEventListener('wheel', e => { e.preventDefault(); camS.dist = Math.min(30, Math.max(6, camS.dist * Math.exp(e.deltaY * 0.001))); }, {passive: false});
+cv.addEventListener('wheel', e => { e.preventDefault(); camS.dist = Math.min(36, Math.max(8, camS.dist * Math.exp(e.deltaY * 0.001))); }, {passive: false});
 
 // ---------- utilities ----------
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -551,7 +554,7 @@ dragon.position.copy(START);
 const moonLight = new THREE.DirectionalLight(lin(0xfff0da), 3.0); // sunlight
 moonLight.position.set(-9, 13, 11);
 moonLight.castShadow = true; moonLight.shadow.mapSize.set(2048, 2048); moonLight.shadow.normalBias = 0.03;
-Object.assign(moonLight.shadow.camera, {left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 80});
+Object.assign(moonLight.shadow.camera, {left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 90});
 moonLight.target.position.set(0, 1.5, 0);
 const rim = new THREE.DirectionalLight(lin(0xffd8b0), 0.3); rim.position.set(8, 2, 9);
 const fill = new THREE.DirectionalLight(lin(0x9fb8e8), 0.45); fill.position.set(10, 6, -4);
@@ -789,7 +792,7 @@ function resize() {
   for (const p of [fire, smoke, embers]) p.mat.uniforms.scale.value = sc;
 }
 addEventListener('resize', resize); resize();
-if (camera.aspect < 1) { camera.fov = 60; camera.updateProjectionMatrix(); resize(); camS.dist = 17; camS.pitch = 0.42; }
+if (camera.aspect < 1) { camera.fov = 60; camera.updateProjectionMatrix(); resize(); camS.dist = 22; camS.pitch = 0.4; }
 const focus = V(), lookT = V(START.x + 4, 3.3, START.z), lookGoal = V();
 camera.position.set(START.x - camS.dist, 3.3 + camS.dist * 0.33, START.z); camera.lookAt(lookT);
 
@@ -862,10 +865,157 @@ let down = null;
 cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 cv.addEventListener('pointerup', e => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) roarAll(); down = null; });
 
+
+// ---------- sculpted dragon: a rigged model with its idle animation, given three heads, walking feet and aimable necks ----------
+// the procedural dragon above stays as the stand-in until the model has loaded (and if it ever fails to)
+const MS = 0.0014, statusText = status.textContent;
+let rig = null;
+const _a = V(), _b = V(), _c = V(), _t = V(), _n = V(), _u = V(), _w = V(), _e = V(), _f = V();
+const qA = new THREE.Quaternion(), qP = new THREE.Quaternion(), qI = new THREE.Quaternion(), WUP = V(0, 1, 0);
+function rotWorld(b, q) { // apply a world-space rotation to a bone, keeping its parent
+  b.parent.getWorldQuaternion(qP); qI.copy(qP).invert().multiply(q).multiply(qP);
+  b.quaternion.premultiply(qI); b.updateMatrixWorld(true);
+}
+function twoBoneIK(A, B, foot, off) { // move a foot by `off` (world) and bend thigh + shin to keep it attached
+  A.getWorldPosition(_a); B.getWorldPosition(_b); foot.getWorldPosition(_c);
+  const L1 = _a.distanceTo(_b), L2 = _b.distanceTo(_c);
+  _n.subVectors(_b, _a).cross(_t.subVectors(_c, _a)); if (_n.lengthSq() < 1e-10) return; _n.normalize();
+  _t.copy(_c).add(off);
+  foot.position.copy(foot.parent.worldToLocal(_w.copy(_t))); foot.updateMatrixWorld(true);
+  const d = clamp(_t.distanceTo(_a), Math.abs(L1 - L2) + 1e-3, (L1 + L2) * 0.999), al = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+  _u.subVectors(_t, _a).normalize().applyAxisAngle(_n, -al);              // new thigh direction
+  _e.subVectors(_c, _a);                                                  // old end, relative to hip
+  qA.setFromUnitVectors(_w.subVectors(_b, _a).normalize(), _u); rotWorld(A, qA);
+  _e.applyQuaternion(qA).add(_a);                                         // where the old end went
+  B.getWorldPosition(_b);
+  qA.setFromUnitVectors(_w.subVectors(_e, _b).normalize(), _f.subVectors(_t, _b).normalize()); rotWorld(B, qA);
+}
+function aimBone(b, from, f, d, k) { // turn bone b so the direction f (seen from `from`) swings a fraction k toward d
+  qA.setFromUnitVectors(f, d); qI.identity().slerp(qA, k); rotWorld(b, qI);
+}
+(function loadRig() {
+  if (!THREE.FBXLoader || !THREE.SkeletonUtils || !window.fflate) return;
+  const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const mgr = new THREE.LoadingManager();
+  mgr.setURLModifier(u => /\.fbx$/i.test(u) || /^(data|blob):/.test(u) ? u : BLANK); // its own textures are swapped below
+  const texL = new THREE.TextureLoader(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const col = texL.load('dragon/dragon_col.jpg'), nrm = texL.load('dragon/dragon_nrm.jpg');
+  col.encoding = THREE.sRGBEncoding; col.anisotropy = nrm.anisotropy = aniso;
+  const skinM = new THREE.MeshPhysicalMaterial({map: col, normalMap: nrm, color: lin(0x4a4852), roughness: 0.44, metalness: 0.05, clearcoat: 0.35, clearcoatRoughness: 0.4, envMapIntensity: 0.6});
+  const eyeM = new THREE.MeshPhysicalMaterial({map: col, roughness: 0.12, clearcoat: 1, emissive: lin(0xff7a1a), emissiveMap: col, emissiveIntensity: 0.9});
+  const showPct = pct => { status.textContent = statusText + ` (the dragon is waking… ${pct}%)`; };
+  showPct(0);
+  new THREE.FBXLoader(mgr).load('dragon/dragon.fbx', fbx => {
+    try { buildRig(fbx, skinM, eyeM); status.textContent = statusText; }
+    catch (err) { console.warn('Dragon model could not be rigged', err); status.textContent = statusText; }
+  }, e => { if (e.total) showPct(Math.round(e.loaded / e.total * 100)); }, err => { console.warn('Dragon model failed to load', err); status.textContent = statusText; });
+})();
+function buildRig(fbx, skinM, eyeM) {
+  const extra = []; fbx.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) extra.push(o); }); extra.forEach(o => o.parent.remove(o));
+  const clip = fbx.animations[0];
+  // a still pose for walking: standing tall, wings folded back
+  const stillAt = n => /^w\d|^w_C/.test(n.split('.')[0]) ? 12 : 0;
+  const stand = new THREE.AnimationClip('stand', 1, clip.tracks.map(tr => {
+    const v = tr.createInterpolant().evaluate(stillAt(tr.name)).slice(), vv = new Float32Array(v.length * 2); vv.set(v); vv.set(v, v.length);
+    return new tr.constructor(tr.name, [0, 1], vv);
+  }));
+  const body = new THREE.Group(); body.rotation.y = Math.PI / 2; body.scale.setScalar(MS); body.position.y = 0.26; dragon.add(body);
+  const roots = [THREE.SkeletonUtils.clone(fbx), fbx, THREE.SkeletonUtils.clone(fbx)]; // left head, middle (full body), right head
+  const heads = roots.map((root, i) => {
+    body.add(root);
+    let skin = null; root.traverse(o => { if (o.isSkinnedMesh) skin = o; });
+    skin.material = (Array.isArray(skin.material) ? skin.material : [skin.material]).map(m => /eye/i.test(m.name) ? eyeM : skinM);
+    skin.castShadow = skin.receiveShadow = true; skin.frustumCulled = false;
+    const mixer = new THREE.AnimationMixer(root), idle = mixer.clipAction(clip), st = mixer.clipAction(stand);
+    idle.play(); st.play(); idle.time = [7.3, 0, 14.6][i]; st.setEffectiveWeight(0);
+    const B = n => root.getObjectByName(n), bones = []; root.traverse(o => { if (o.isBone) bones.push(o); });
+    const h = {root, skin, mixer, idle, st, bones, n4: B('ACT_neck_4'), n2: B('ACT_neck_2'), head: B('head'), jaw: B('Bone'), up: B('upper_lip_end'), lo: B('lower_lip_end')};
+    if (i !== 1) {
+      // extra heads: only the neck and head are drawn; every other bone folds away to the base of the neck
+      const keep = new Set(); h.n4.traverse(o => keep.add(o));
+      h.keep = keep;
+      const sk = skin.skeleton, idx = sk.bones.map((b, k) => keep.has(b) ? -1 : k).filter(k => k >= 0), pin = V(), base = sk.update.bind(sk);
+      sk.update = () => { base(); h.n4.getWorldPosition(pin); const m = sk.boneMatrices; for (const k of idx) { const o = k * 16; m.fill(0, o, o + 16); m[o + 12] = pin.x; m[o + 13] = pin.y; m[o + 14] = pin.z; m[o + 15] = 1; } };
+    }
+    return h;
+  });
+  const M_ = heads[1], B = n => fbx.getObjectByName(n);
+  const legs4 = [['Oberschenkel_L', 'lowerleg_L', 'back_food_L', 0], ['upper_arm_L', 'ik_underarm_L', 'Hand_L', 0.25], ['Oberschenkel_R', 'lowerleg_R', 'back_food_R', 0.5], ['upper_arm_R', 'ik_underarm_R', 'Hand_R', 0.75]]
+    .map(([a, b, f, ph]) => ({A: B(a), B: B(b), F: B(f), ph}));
+  const pelvis = B('pelvic_2'), wingR = [[B('w_C_L001'), B('w3_L001_end')], [B('w_C_R001'), B('w3_R001_end')]];
+  for (const c of dragon.children) if (c !== body) c.visible = false;
+  let walkP = 0, moveW = 0;
+  const off = V(), fwd = V(), side = V(), aimP = V(), mouthW = V(), fW = V(), dW = V(), tmp = V();
+  rig = {
+    heads,
+    update(dt, t, speed, turnV, gaitAmt) {
+      // walking blends the restless idle into a steady stance with folded wings
+      moveW += (clamp(Math.abs(speed) / 1.2 + Math.abs(turnV) * 0.8) - moveW) * (1 - Math.exp(-dt * 3));
+      for (const h of heads) { h.idle.setEffectiveWeight(1 - moveW); h.st.setEffectiveWeight(moveW); h.mixer.update(dt); }
+      // extra heads share the middle head's body pose
+      for (const i of [0, 2]) { const h = heads[i]; h.bones.forEach((b, k) => { if (h.keep.has(b)) return; const m = M_.bones[k]; b.position.copy(m.position); b.quaternion.copy(m.quaternion); b.scale.copy(m.scale); }); }
+      dragon.updateMatrixWorld(true);
+      // folded wings lie back along the body instead of standing upright
+      for (const [root, tip] of wingR) {
+        root.getWorldPosition(_a); tip.getWorldPosition(_b); _t.subVectors(_b, _a); _u.copy(_t); _u.y = _u.y * 0.25 - _t.length() * 0.05;
+        qA.setFromUnitVectors(_t.normalize(), _u.normalize()); qI.identity().slerp(qA, moveW); rotWorld(root, qI);
+      }
+      // feet: a four-beat walk, each foot planted then swung forward, legs bent to follow with two-bone IK
+      fwd.set(Math.cos(heading), 0, -Math.sin(heading));
+      const v = speed, act = clamp(Math.abs(v) / 0.6 + Math.abs(turnV) * 1.2), f = 0.75 + 0.22 * Math.abs(v);
+      walkP += dt * f;
+      const S = clamp(v * 0.65 / f, -1.9, 1.9);
+      if (act > 0.01) {
+        pelvis.getWorldPosition(tmp); tmp.y -= Math.abs(Math.sin(walkP * Math.PI * 2)) * 0.07 * act;
+        pelvis.position.copy(pelvis.parent.worldToLocal(tmp)); pelvis.updateMatrixWorld(true);
+        for (const L of legs4) {
+          const p = (walkP + L.ph) % 1;
+          let dz, lift = 0;
+          if (p < 0.65) dz = S * (0.5 - p / 0.65);
+          else { const q = (p - 0.65) / 0.35, sm = q * q * (3 - 2 * q); dz = S * (sm - 0.5); lift = Math.sin(q * Math.PI) * (0.18 + 0.1 * Math.abs(v)); }
+          off.copy(fwd).multiplyScalar(dz * act); off.y = lift * act;
+          twoBoneIK(L.A, L.B, L.F, off);
+        }
+      }
+      // three necks: the outer two splay apart, then every head looks at the prey (or ahead)
+      heads.forEach((h, i) => {
+        const r = env(i);
+        if (i !== 1) { const s = i === 0 ? 1 : -1; qA.setFromAxisAngle(WUP, s * 0.62); rotWorld(h.n4, qA); qA.setFromAxisAngle(WUP, -s * 0.32); rotWorld(h.n2, qA); }
+        h.head.getWorldPosition(_a); h.up.getWorldPosition(_b); h.lo.getWorldPosition(_c);
+        mouthW.copy(_b).add(_c).multiplyScalar(0.5); fW.subVectors(mouthW, _a).normalize();
+        const k = target ? 0.55 + 0.45 * r : r * 0.6;
+        if (k > 0.01) {
+          if (target) predictTarget(mouthW, aimP); else aimP.copy(mouthW).addScaledVector(fwd, 10).add(tmp.set(0, -2.2, 0)).addScaledVector(side.set(-fwd.z, 0, fwd.x), (i - 1) * 2.5);
+          dW.subVectors(aimP, mouthW).normalize();
+          if (dW.dot(fwd) > 0.1) {
+            aimBone(h.n2, null, fW, dW, k * 0.45);
+            h.head.getWorldPosition(_a); h.up.getWorldPosition(_b); h.lo.getWorldPosition(_c); mouthW.copy(_b).add(_c).multiplyScalar(0.5); fW.subVectors(mouthW, _a).normalize();
+            aimBone(h.head, null, fW, dW, k * 0.8);
+          }
+        }
+        // open the jaw to roar
+        if (r > 0.01) { _n.crossVectors(fW, WUP).normalize(); qA.setFromAxisAngle(_n, -r * 0.5); rotWorld(h.jaw, qA); }
+        h.head.getWorldPosition(_a); h.up.getWorldPosition(_b); h.lo.getWorldPosition(_c);
+        mouthW.copy(_b).add(_c).multiplyScalar(0.5); fW.subVectors(mouthW, _a).normalize();
+        h.mouth = mouthW.clone().addScaledVector(fW, 0.15); h.dir = target && k > 0.01 && dW.dot(fwd) > 0.1 ? fW.clone().lerp(dW, 0.7).normalize() : fW.clone();
+      });
+    }
+  };
+}
+
 // ---------- animate ----------
 let frameN = 0;
 const clock = new THREE.Clock(), mouth = V(), dir = V(), look = V(), vtmp = V();
 const fireC = [[2.4, 1.05, 0.28], [1.7, 0.36, 0.035], [0.32, 0.035, 0.005]];
+function breathe(i, r, mouth, dir, dt) {
+  const light = NECKS[i].head.light;
+  light.position.copy(mouth).addScaledVector(dir, 1.6);
+  light.intensity = r * (5 + Math.sin(T * 31 + i) * 0.8 + Math.sin(T * 17) * 0.6);
+  if (r > 0.55) for (let j = 0; j < Math.ceil(dt * 520); j++) {
+    const s = 15 + Math.random() * 4, sp = target ? 1.2 : 1.6;
+    fire.spawn(mouth, V(dir.x * s + (Math.random() - 0.5) * sp, dir.y * s + (Math.random() - 0.5) * sp, dir.z * s + (Math.random() - 0.5) * sp), 0.8 + Math.random() * 0.3);
+  }
+}
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05), t = (T += dt * (reduce ? 0.25 : 1));
   if (!reduce && T > nextAuto && T - lastInput > 8) { roarAt[autoI] = T; autoI = (autoI + 1) % 3; nextAuto = T + 2.8; }
@@ -899,9 +1049,13 @@ renderer.setAnimationLoop(() => {
   dragon.rotation.y = heading;
   dragon.rotation.z += (Math.atan2(fr - bk, 2.25) - dragon.rotation.z) * (1 - Math.exp(-dt * 6));
   dragon.updateMatrixWorld(true);
-  for (const l of legs) legPose(l, gait, gaitAmt);
+  if (!rig) for (const l of legs) legPose(l, gait, gaitAmt);
   moonLight.position.set(nx + moonDir.x * 40, groundY + moonDir.y * 40, nz + moonDir.z * 40); moonLight.target.position.set(nx, groundY + 1.5, nz);
 
+  if (rig) {
+    rig.update(dt * (reduce ? 0.25 : 1), t, speed, turnV, gaitAmt);
+    rig.heads.forEach((h, i) => { const r = env(i); NECKS[i].head.glowMat.emissiveIntensity = 0; breathe(i, r, h.mouth, h.dir, dt); });
+  } else {
   const breath = 1 + Math.sin(t * 1.6) * 0.03;
   for (let i = 0; i < NB; i++) RYb[i] = SP.RY[i] * breath;
   const w1 = Math.sin(t * 1.2) * 1.0 + Math.sin(gait) * 0.35 * gaitAmt, w2 = Math.sin(t * 1.2 - 1.3) * 1.5 + Math.sin(gait - 1) * 0.5 * gaitAmt;
@@ -936,13 +1090,9 @@ renderer.setAnimationLoop(() => {
     h.jaw.rotation.x = 0.06 + r * 0.55 + Math.max(0, Math.sin(t * 0.6 + ph)) * 0.08;
     h.glowMat.emissiveIntensity = r * 6;
     h.g.updateMatrixWorld(true); mouth.set(0, -0.07, 0.82); h.g.localToWorld(mouth); dir.transformDirection(dragon.matrixWorld);
-    h.light.position.copy(mouth).addScaledVector(dir, 1.6);
-    h.light.intensity = r * (5 + Math.sin(t * 31 + i) * 0.8 + Math.sin(t * 17) * 0.6);
-    if (r > 0.55) for (let j = 0; j < Math.ceil(dt * 520); j++) {
-      const s = 15 + Math.random() * 4, sp = target ? 1.2 : 1.6;
-      fire.spawn(mouth, V(dir.x * s + (Math.random() - 0.5) * sp, dir.y * s + (Math.random() - 0.5) * sp, dir.z * s + (Math.random() - 0.5) * sp), 0.8 + Math.random() * 0.3);
-    }
+    breathe(i, r, mouth, dir, dt);
   });
+  }
 
   for (let i = 0; i < fire.N; i++) {
     if (fire.life[i] >= 1) { fire.alpha[i] = 0; continue; }
