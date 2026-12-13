@@ -980,12 +980,18 @@ function buildRig(fbx, skinM, eyeM) {
       // three necks: the outer two splay apart, then every head looks at the prey (or ahead)
       heads.forEach((h, i) => {
         const r = env(i);
-        if (i !== 1) { const s = i === 0 ? 1 : -1; qA.setFromAxisAngle(WUP, s * 0.62); rotWorld(h.n4, qA); qA.setFromAxisAngle(WUP, -s * 0.32); rotWorld(h.n2, qA); }
+        if (i !== 1) { // lean the outer necks out to the sides, then curve them back toward the front
+          side.set(fwd.z, 0, -fwd.x).multiplyScalar(i === 0 ? 1 : -1);
+          h.n4.getWorldPosition(_a); h.n2.getWorldPosition(_b); _t.subVectors(_b, _a).normalize(); _u.copy(_t).addScaledVector(side, 1.1).normalize();
+          qA.setFromUnitVectors(_t, _u); rotWorld(h.n4, qA);
+          h.n2.getWorldPosition(_a); h.head.getWorldPosition(_b); _t.subVectors(_b, _a).normalize(); _u.copy(_t).addScaledVector(side, -0.7).addScaledVector(fwd, 0.3).normalize();
+          qA.setFromUnitVectors(_t, _u); rotWorld(h.n2, qA);
+        }
         h.head.getWorldPosition(_a); h.up.getWorldPosition(_b); h.lo.getWorldPosition(_c);
         mouthW.copy(_b).add(_c).multiplyScalar(0.5); fW.subVectors(mouthW, _a).normalize();
         const k = target ? 0.55 + 0.45 * r : r * 0.6;
         if (k > 0.01) {
-          if (target) predictTarget(mouthW, aimP); else aimP.copy(mouthW).addScaledVector(fwd, 10).add(tmp.set(0, -2.2, 0)).addScaledVector(side.set(-fwd.z, 0, fwd.x), (i - 1) * 2.5);
+          if (target) predictTarget(mouthW, aimP); else aimP.copy(mouthW).addScaledVector(fwd, 10).add(tmp.set(0, -2.2, 0)).addScaledVector(side.set(fwd.z, 0, -fwd.x), (1 - i) * 2.5);
           dW.subVectors(aimP, mouthW).normalize();
           if (dW.dot(fwd) > 0.1) {
             aimBone(h.n2, null, fW, dW, k * 0.45);
