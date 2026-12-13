@@ -929,7 +929,7 @@ function buildRig(fbx, skinM, eyeM) {
     const mixer = new THREE.AnimationMixer(root), idle = mixer.clipAction(clip), st = mixer.clipAction(stand);
     idle.play(); st.play(); idle.time = [7.3, 0, 14.6][i]; st.setEffectiveWeight(0);
     const B = n => root.getObjectByName(n), bones = []; root.traverse(o => { if (o.isBone) bones.push(o); });
-    const h = {root, skin, mixer, idle, st, bones, n4: B('ACT_neck_4'), n2: B('ACT_neck_2'), head: B('head'), jaw: B('Bone'), up: B('upper_lip_end'), lo: B('lower_lip_end')};
+    const h = {root, skin, mixer, idle, st, bones, n4: B('ACT_neck_4'), n3: B('ACT_neck_3'), n2: B('ACT_neck_2'), n1: B('ACT_neck_1'), head: B('head'), jaw: B('Bone'), up: B('upper_lip_end'), lo: B('lower_lip_end')};
     if (i !== 1) {
       // extra heads: only the neck and head are drawn; every other bone folds away to the base of the neck
       const keep = new Set(); h.n4.traverse(o => keep.add(o));
@@ -953,7 +953,7 @@ function buildRig(fbx, skinM, eyeM) {
       moveW += (clamp(Math.abs(speed) / 1.2 + Math.abs(turnV) * 0.8) - moveW) * (1 - Math.exp(-dt * 3));
       for (const h of heads) { h.idle.setEffectiveWeight(1 - moveW); h.st.setEffectiveWeight(moveW); h.mixer.update(dt); }
       // extra heads share the middle head's body pose
-      for (const i of [0, 2]) { const h = heads[i]; h.bones.forEach((b, k) => { if (h.keep.has(b)) return; const m = M_.bones[k]; b.position.copy(m.position); b.quaternion.copy(m.quaternion); b.scale.copy(m.scale); }); }
+      for (const i of [0, 2]) { const h = heads[i]; h.bones.forEach((b, k) => { if (h.keep.has(b)) return; const m = M_.bones[k]; b.position.copy(m.position); b.quaternion.copy(m.quaternion); b.scale.copy(m.scale); }); for (const b of [h.n3, h.n2, h.n1, h.head]) b.position.multiplyScalar(1.3); }
       dragon.updateMatrixWorld(true);
       // folded wings lie back along the body instead of standing upright
       for (const [root, tip] of wingR) {
@@ -982,9 +982,9 @@ function buildRig(fbx, skinM, eyeM) {
         const r = env(i);
         if (i !== 1) { // lean the outer necks out to the sides, then curve them back toward the front
           side.set(fwd.z, 0, -fwd.x).multiplyScalar(i === 0 ? 1 : -1);
-          h.n4.getWorldPosition(_a); h.n2.getWorldPosition(_b); _t.subVectors(_b, _a).normalize(); _u.copy(_t).addScaledVector(side, 1.1).normalize();
+          h.n4.getWorldPosition(_a); h.n2.getWorldPosition(_b); _t.subVectors(_b, _a).normalize(); _u.copy(_t).addScaledVector(side, 4).normalize();
           qA.setFromUnitVectors(_t, _u); rotWorld(h.n4, qA);
-          h.n2.getWorldPosition(_a); h.head.getWorldPosition(_b); _t.subVectors(_b, _a).normalize(); _u.copy(_t).addScaledVector(side, -0.7).addScaledVector(fwd, 0.3).normalize();
+          h.n2.getWorldPosition(_a); h.head.getWorldPosition(_b); _t.subVectors(_b, _a).normalize(); _u.copy(_t).addScaledVector(side, -0.35).addScaledVector(fwd, 0.35).normalize();
           qA.setFromUnitVectors(_t, _u); rotWorld(h.n2, qA);
         }
         h.head.getWorldPosition(_a); h.up.getWorldPosition(_b); h.lo.getWorldPosition(_c);
@@ -994,7 +994,7 @@ function buildRig(fbx, skinM, eyeM) {
           if (target) predictTarget(mouthW, aimP); else aimP.copy(mouthW).addScaledVector(fwd, 10).add(tmp.set(0, -2.2, 0)).addScaledVector(side.set(fwd.z, 0, -fwd.x), (1 - i) * 2.5);
           dW.subVectors(aimP, mouthW).normalize();
           if (dW.dot(fwd) > 0.1) {
-            aimBone(h.n2, null, fW, dW, k * 0.45);
+            aimBone(h.n1, null, fW, dW, k * 0.4);
             h.head.getWorldPosition(_a); h.up.getWorldPosition(_b); h.lo.getWorldPosition(_c); mouthW.copy(_b).add(_c).multiplyScalar(0.5); fW.subVectors(mouthW, _a).normalize();
             aimBone(h.head, null, fW, dW, k * 0.8);
           }
