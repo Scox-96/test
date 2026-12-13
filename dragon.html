@@ -897,7 +897,7 @@ function aimBone(b, from, f, d, k) { // turn bone b so the direction f (seen fro
   if (!THREE.FBXLoader || !THREE.SkeletonUtils || !window.fflate) return;
   const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const mgr = new THREE.LoadingManager();
-  mgr.setURLModifier(u => /\.fbx$/i.test(u) || /^(data|blob):/.test(u) ? u : BLANK); // its own textures are swapped below
+  mgr.setURLModifier(u => /\.(png|jpe?g|tga|tiff?|bmp|psd|dds|gif)$/i.test(u) ? BLANK : u); // its own textures are swapped below
   const texL = new THREE.TextureLoader(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const col = texL.load('dragon/dragon_col.jpg'), nrm = texL.load('dragon/dragon_nrm.jpg');
   col.encoding = THREE.sRGBEncoding; col.anisotropy = nrm.anisotropy = aniso;
@@ -905,10 +905,15 @@ function aimBone(b, from, f, d, k) { // turn bone b so the direction f (seen fro
   const eyeM = new THREE.MeshPhysicalMaterial({map: col, roughness: 0.12, clearcoat: 1, emissive: lin(0xff7a1a), emissiveMap: col, emissiveIntensity: 0.9});
   const showPct = pct => { status.textContent = statusText + ` (the dragon is waking… ${pct}%)`; };
   showPct(0);
-  new THREE.FBXLoader(mgr).load('dragon/dragon.fbx', fbx => {
+  // the hosted page keeps the model as an uploaded asset; a local copy sits beside the page in dragon/
+  const urls = location.protocol === 'file:' ? ['dragon/dragon.fbx'] : ['/_blob/48b0cd4dce82aea4e2c3b8131175888a', 'dragon/dragon.fbx'];
+  const tryLoad = k => new THREE.FBXLoader(mgr).load(urls[k], fbx => {
     try { buildRig(fbx, skinM, eyeM); status.textContent = statusText; }
     catch (err) { console.warn('Dragon model could not be rigged', err); status.textContent = statusText; }
-  }, e => { if (e.total) showPct(Math.round(e.loaded / e.total * 100)); }, err => { console.warn('Dragon model failed to load', err); status.textContent = statusText; });
+  }, e => { if (e.total) showPct(Math.round(e.loaded / e.total * 100)); }, err => {
+    if (k + 1 < urls.length) tryLoad(k + 1); else { console.warn('Dragon model failed to load', err); status.textContent = statusText; }
+  });
+  tryLoad(0);
 })();
 function buildRig(fbx, skinM, eyeM) {
   const extra = []; fbx.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) extra.push(o); }); extra.forEach(o => o.parent.remove(o));
